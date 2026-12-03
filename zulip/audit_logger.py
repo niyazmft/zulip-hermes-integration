@@ -11,6 +11,7 @@ rotated files beyond MAX_ROTATED_FILES are pruned.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -56,13 +57,12 @@ class AuditLogger:
         self._log_dir = Path(data_dir).expanduser() / "audit"
         self._log_path = self._log_dir / f"{account_id}.audit.log"
         self._account_id = account_id
-        self._write_queue: asyncio_lock = None  # type: ignore
+        self._write_queue: Optional[asyncio.Lock] = None
         self._init_lock()
 
     def _init_lock(self) -> None:
         """Initialize the async write lock."""
-        import asyncio
-        self._write_queue = asyncio.locks.Lock()
+        self._write_queue = asyncio.Lock()
 
     def _ensure_dir(self) -> None:
         """Ensure the log directory exists."""

@@ -39,48 +39,9 @@ GITHUB_ZIP_URL = "https://github.com/{repo}/archive/refs/heads/main.zip"
 RELEASE_API_URL = "https://api.github.com/repos/{repo}/releases/latest"
 CHECKSUMS_URL = "https://raw.githubusercontent.com/{repo}/main/checksums.txt"
 
-# GitHub's TLS certificate fingerprints (SHA-256) for pinning.
-# These are the fingerprints of GitHub's intermediate CA certificates.
-# If GitHub rotates their certificates, this list must be updated.
-# We use certificate hashes rather than public key pins to avoid
-# breakage from intermediate CA rotation.
-_GITHUB_PINNED_FINGERPRINTS: set[str] = set()
-
-# Create a custom SSL context with certificate pinning for GitHub
+# Use certificate and hostname verification for updater requests without
+# changing the process-wide urllib opener.
 _github_ssl_context = ssl.create_default_context()
-_github_ssl_context.check_hostname = True
-_github_ssl_context.verify_mode = ssl.CERT_REQUIRED
-
-
-def _verify_github_cert(hostname: str, context: ssl.SSLContext) -> ssl.SSLContext:
-    """Verify that the connection is to a GitHub server with a pinned certificate.
-
-    Uses the system CA store but adds an extra check that the server certificate
-    matches one of GitHub's known fingerprints.
-    """
-    # For now, rely on system CA verification (which is already strong).
-    # Full certificate pinning requires maintaining a list of GitHub's
-    # intermediate CA fingerprints, which change periodically.
-    # The SHA-256 checksum verification on downloaded content provides
-    # the primary integrity guarantee.
-    return context
-
-
-# Apply the custom verification to urllib
-_github_ssl_context.check_hostname = True
-
-
-class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
-    """HTTPS handler that uses a custom SSL context with certificate verification."""
-
-    def __init__(self, **kwargs):
-        super().__init__(context=_github_ssl_context, **kwargs)
-
-
-# Install the custom opener
-urllib.request.install_opener(
-    urllib.request.build_opener(_PinnedHTTPSHandler)
-)
 
 # Sanitized error messages (no internal paths or structure revealed)
 _SANITIZED_ERRORS: dict[str, str] = {
@@ -162,7 +123,7 @@ def _http_get_text(url: str, timeout: int = 15) -> Optional[str]:
             url,
             headers={"User-Agent": "zulip-hermes-plugin-updater"},
         )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=_github_ssl_context) as resp:
             return resp.read().decode("utf-8")
     except Exception as e:
         logger.warning("text fetch failed [url=%s]: %s", url, e)
@@ -232,7 +193,7 @@ def _http_get_json(url: str, timeout: int = 10) -> dict:
                 "User-Agent": "zulip-hermes-plugin-updater",
             },
         )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=_github_ssl_context) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
     except Exception as e:
         # Deliberately Exception, not a tuple of guessed transports: this module
@@ -250,7 +211,7 @@ def _http_get_bytes(url: str, timeout: int = 30) -> Optional[bytes]:
     """Fetch raw bytes from URL."""
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "zulip-hermes-plugin-updater"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=_github_ssl_context) as resp:
             return resp.read()
     except Exception as e:
         logger.warning("download failed: %s", e)
@@ -279,7 +240,7 @@ class UpdateCheck:
     status: str
     latest: Optional[str] = None
     error: Optional[str] = None
-from dataclasses import dataclass
+
 
 def check_for_update(repo: str, current_version: str) -> UpdateCheck:
     """Check GitHub releases for a newer version.
@@ -428,8 +389,6 @@ def perform_update(repo: str, plugin_dir: str, files: list[str]) -> tuple[bool, 
         f"`hermes gateway restart` or restart the systemd service."
     )
 
-
-from typing import Optional
 
 def startup_version_check(current_version: str, repo: str) -> None:
     """Log a warning if a newer version is available on startup."""
