@@ -294,7 +294,6 @@ class ZulipConnection:
 
         # Recover interrupted messages from previous gateway instance
         bot_user_id = str(probe_result.get("bot", {}).get("id", ""))
-        bot_user_id = str(probe_result.get("bot", {}).get("id", ""))
         if bot_user_id:
             adapter._bot_user_id = bot_user_id
         # Warn about reaction-trigger blind spots: Zulip only delivers

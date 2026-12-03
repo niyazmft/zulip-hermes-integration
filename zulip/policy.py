@@ -7,6 +7,7 @@ for secure onboarding.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import secrets
 import string
@@ -18,7 +19,7 @@ from typing import Optional
 
 from . import runtime_scope
 
-logger = __import__("logging").getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 # Policy modes
 POLICY_OPEN = "open"
