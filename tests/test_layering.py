@@ -58,6 +58,9 @@ LAYERS: dict[int, tuple[str, ...]] = {
         # history_fetch (#310) imports history/commands/policy (L1) and
         # zulip_client/logger (L0).
         "history_fetch",
+        # engagement_io (#311) imports engagement (L1, since #314) plus
+        # logger and zulip_client (L0).
+        "engagement_io",
         # picker_io (#308) imports model_picker (L1), zulip_client (L0) and
         # logger (L0); its only importer is the adapter (L6).
         "picker_io",
