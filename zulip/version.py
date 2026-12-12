@@ -33,6 +33,7 @@ PLUGIN_FILES = [
     "media.py",
     "outbound.py",
     "pairing.py",
+    "picker_io.py",
     "platform_api.py",
     "plugin.yaml",
     "policy.py",

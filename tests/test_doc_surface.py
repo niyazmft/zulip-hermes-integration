@@ -67,7 +67,7 @@ PLUMBING_KNOBS = frozenset(
 #: mapped to the module that owns them. The owner is asserted, so this mapping
 #: cannot rot into a claim about a command that no longer exists.
 UNREGISTERED_PLUGIN_COMMANDS = {
-    "/pick-model": "zulip/adapter.py",
+    "/pick-model": "zulip/picker_io.py",
 }
 
 

@@ -50,7 +50,12 @@ LAYERS: dict[int, tuple[str, ...]] = {
         # (connection L2, inbound L3, adapter L6) are all above this level.
         "engagement",
     ),
-    2: ("approval_outcomes", "connection", "media", "pairing", "platform_api"),
+    2: (
+        "approval_outcomes", "connection", "media", "pairing", "platform_api",
+        # picker_io (#308) imports model_picker (L1), zulip_client (L0) and
+        # logger (L0); its only importer is the adapter (L6).
+        "picker_io",
+    ),
     # inbound joined level 3 with #271: it now imports media, the owning module
     # for inbound attachment handling, exactly as outbound already did.
     3: ("cli", "inbound", "outbound"),
