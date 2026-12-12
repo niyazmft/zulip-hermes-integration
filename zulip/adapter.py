@@ -68,12 +68,7 @@ from .rate_limiter import RateLimiter
 from .audit_logger import AuditLogger
 from .activity_trace import ActivityTrace
 from . import tracing
-from .engagement import (
-    EngagementConfig,
-    EngagementEntry,
-    TopicEngagementStore,
-    format_expiry_notice_text,
-)
+from .engagement import EngagementConfig, TopicEngagementStore
 
 # Config resolution and module-level defaults live in ``zulip.settings`` so the
 # adapter consumes typed values instead of reading the environment directly.
@@ -275,6 +270,7 @@ from . import model_picker
 from . import picker_io
 from . import reaction_io
 from . import history_fetch
+from . import engagement_io
 from .history import (
     FETCHED_HISTORY_LABEL,
     OBSERVED_HISTORY_LABEL,
@@ -1121,116 +1117,18 @@ class ZulipAdapter(BasePlatformAdapter):
         """Register the event queue, learning the server's long-poll budget."""
         return self._connection.register_queue()
 
-    def _engagement_notice_payload(
-        self, stream_id: object, topic: str, content: str
-    ) -> Optional[dict]:
-        """In-topic send payload for an engagement notice.
-
-        Resolved through ``_parse_target`` — the same routing the reply uses —
-        so a notice can never land in a different stream than the one it
-        describes.
-        """
-        try:
-            target = _parse_target(str(stream_id))
-        except (TypeError, ValueError):
-            return None
-        if target.get("type") != "stream":
-            return None
-        return {
-            "type": "stream",
-            "to": target["stream_id"],
-            "topic": topic,
-            "content": content,
-        }
+    # ── Sticky engagement I/O (issues #165, #166) ──────────────────────────
+    # The config, the store and the notice wording live in ``zulip.engagement``
+    # (L0, pure); the scanner, the stop ack and the send payload live in
+    # ``zulip.engagement_io`` (issue #311). The connection lifecycle starts and
+    # cancels the scanner by name, ``inbound`` sends the stop ack by name, and
+    # the tests pin both spellings, so they stay as thin delegates.
 
     async def _ack_engagement_stop(self, message: dict, *, cleared: bool) -> None:
-        """Acknowledge an explicit stop of sticky listening, in-topic."""
-        if cleared:
-            text_out = (
-                "Okay — I'll stop listening on this topic. "
-                "@mention me again when you want to continue."
-            )
-        else:
-            text_out = (
-                "I wasn't actively listening on this topic. "
-                "@mention me to start a conversation."
-            )
-        payload = self._engagement_notice_payload(
-            message.get("stream_id"), message.get("subject", ""), text_out
-        )
-        if payload is None:
-            return
-        try:
-            await self._sdk_call(
-                self.client.send_message, payload, timeout=self._send_timeout
-            )
-        except Exception as e:
-            logger.warning("zulip engagement stop ack failed: %s", mask_pii(str(e)))
+        await engagement_io.ack_engagement_stop(self, message, cleared=cleared)
 
     async def _engagement_expiry_loop(self) -> None:
-        """Expire idle engagements and post an in-topic notice (#166).
-
-        Only natural idle TTL expiry notifies; an explicit stop or session end
-        clears silently. Runs only while the adapter is listening and only when
-        engagement is enabled — the task is simply never started for mode=off.
-        """
-        interval = self._engagement_cfg.expiry_scan_seconds
-        ttl_min = max(1, int(round(self._engagement_cfg.ttl_seconds / 60.0)))
-        logger.info(
-            "zulip engagement expiry scanner started [interval=%.0fs ttl=%sm]",
-            interval,
-            ttl_min,
-        )
-        while self._listening:
-            try:
-                await asyncio.sleep(interval)
-                if not self._listening:
-                    break
-                await self._queue_controller.sweep_stale_sessions()
-                expired = self._engagement_store.pop_expired()
-                if not expired:
-                    continue
-
-                # Coalesce: one notice per (stream_id, topic).
-                by_topic: dict[tuple[str, str], list[EngagementEntry]] = {}
-                for entry in expired:
-                    by_topic.setdefault((entry.stream_id, entry.topic), []).append(
-                        entry
-                    )
-
-                if not self._engagement_cfg.expiry_notice:
-                    continue
-                for (stream_id, topic), entries in by_topic.items():
-                    payload = self._engagement_notice_payload(
-                        stream_id,
-                        topic,
-                        format_expiry_notice_text(ttl_minutes=ttl_min),
-                    )
-                    if payload is None:
-                        continue
-                    try:
-                        await self._sdk_call(
-                            self.client.send_message,
-                            payload,
-                            timeout=self._send_timeout,
-                        )
-                        logger.info(
-                            "zulip engagement expired notice [stream=%s topic=%s users=%d]",
-                            stream_id,
-                            topic,
-                            len(entries),
-                        )
-                    except Exception as e:
-                        logger.warning(
-                            "zulip engagement expired notice failed [stream=%s topic=%s]: %s",
-                            stream_id,
-                            topic,
-                            mask_pii(str(e)),
-                        )
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                logger.warning("zulip engagement expiry loop error: %s", str(e))
+        await engagement_io.engagement_expiry_loop(self)
 
     async def _listen_for_events(self):
         """Listen for incoming Zulip messages via persistent event queue."""

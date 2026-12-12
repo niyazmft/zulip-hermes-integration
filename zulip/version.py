@@ -25,6 +25,7 @@ PLUGIN_FILES = [
     "dedupe_store.py",
     "display_names.py",
     "engagement.py",
+    "engagement_io.py",
     "fallback_reader.py",
     "history.py",
     "history_fetch.py",
