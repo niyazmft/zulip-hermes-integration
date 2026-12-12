@@ -409,7 +409,7 @@ class TestSubscriptionCheck:
             "result": "success",
             "subscriptions": [{"name": "engineering"}],
         }
-        with caplog.at_level(logging.INFO, logger="zulip.adapter"):
+        with caplog.at_level(logging.INFO, logger="zulip.reaction_io"):
             await a._check_reaction_trigger_subscriptions()
         assert "engineering" in caplog.text
 

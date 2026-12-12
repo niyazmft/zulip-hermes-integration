@@ -49,14 +49,7 @@ from .display_names import DisplayNameCache
 from .queue_manager import ZulipQueueManager
 from .dedupe_store import ZulipDedupeStore
 from .reactions import ReactionConfig
-from .reaction_triggers import (
-    ReactionTriggerConfig,
-    build_reaction_trigger_message,
-    find_unsubscribed_streams,
-    is_eligible_target_message,
-    match_reaction_trigger,
-    reaction_dedupe_key,
-)
+from .reaction_triggers import ReactionTriggerConfig
 from .session_queue import (
     DEFAULT_MAX_ACTIVE_SECONDS,
     DEFAULT_QUEUE_CAP,
@@ -285,6 +278,7 @@ from .zulip_client import (
 from . import history
 from . import model_picker
 from . import picker_io
+from . import reaction_io
 from .history import (
     FETCHED_HISTORY_LABEL,
     OBSERVED_HISTORY_LABEL,
@@ -2099,208 +2093,19 @@ class ZulipAdapter(BasePlatformAdapter):
         """
         await inbound.handle_message(self, message)
 
-    async def _resolve_reaction_user(self, user_id: str):
-        """Resolve the reacting user's email (a reaction event carries no user
-        object). Returns ``(email, full_name)``; email is ``None`` on failure."""
-        user = await self.get_user_info(user_id)
-        if user and user.get("email"):
-            return user["email"], (user.get("full_name") or "")
-        return None, None
-
-    async def _fetch_message(self, message_id: str) -> Optional[dict]:
-        """Fetch a single Zulip message by id, bounded and best-effort."""
-        try:
-            mid = self._validate_message_id(message_id)
-        except ValueError:
-            return None
-        try:
-            result = await self._sdk_call(
-                self.client.get_raw_message, mid, timeout=self._read_timeout
-            )
-        except Exception as e:
-            logger.warning(
-                "zulip reaction trigger: message fetch failed [id=%s error=%s]",
-                mask_pii(message_id),
-                mask_pii(str(e)),
-            )
-            return None
-        if isinstance(result, dict) and result.get("result") == "success":
-            message = result.get("message")
-            if isinstance(message, dict):
-                return message
-        return None
+    # ── Reaction triggers (epic #149 / #163, #164) ──────────────────────────
+    # Matching, eligibility and the synthetic-message payload live in
+    # ``zulip.reaction_triggers`` (L0, pure); the fetch/resolve/audit I/O lives
+    # in ``zulip.reaction_io`` (issue #309). The connection loop calls
+    # ``_handle_reaction_event`` and ``connect`` calls
+    # ``_check_reaction_trigger_subscriptions`` by name, and the tests pin the
+    # same spelling, so both stay as thin delegates.
 
     async def _handle_reaction_event(self, event: dict) -> None:
-        """Turn a configured reaction on the bot's own message into a turn.
-
-        The synthetic turn carries the *reacting human* as its sender, so
-        every authorisation and rate-limit decision is made about them. A
-        reaction is never an authorisation bypass. (Epic #149 / #163)
-        """
-        matched = match_reaction_trigger(event, self._reaction_trigger_cfg)
-        if not matched:
-            return
-        try:
-            dedupe_key = reaction_dedupe_key(
-                matched.message_id, matched.emoji, matched.user_id
-            )
-            if self._dedupe.check(dedupe_key):
-                logger.debug(
-                    "zulip reaction trigger dedupe hit [msg=%s emoji=%s]",
-                    mask_pii(matched.message_id),
-                    matched.emoji,
-                )
-                return
-
-            user_email, user_name = await self._resolve_reaction_user(
-                matched.user_id
-            )
-            if not user_email:
-                # Fail closed *and say so*: dispatching without an authorizable
-                # sender would only produce a silent policy drop. (#164)
-                logger.warning(
-                    "zulip reaction trigger dropped: could not resolve the "
-                    "reacting user's email [user_id=%s msg=%s emoji=%s]",
-                    mask_pii(matched.user_id),
-                    mask_pii(matched.message_id),
-                    matched.emoji,
-                )
-                await self._audit_logger.log_event(
-                    "reaction_trigger_dropped",
-                    {
-                        "message_id": matched.message_id,
-                        "emoji": matched.emoji,
-                        "user_id": matched.user_id,
-                        "reason": "unresolved_sender",
-                    },
-                )
-                return
-
-            target = await self._fetch_message(matched.message_id)
-            if not is_eligible_target_message(
-                target,
-                any_message=self._reaction_trigger_cfg.any_message,
-                bot_user_id=getattr(self, "_bot_user_id", ""),
-                bot_email=self.email or "",
-            ):
-                logger.info(
-                    "zulip reaction trigger ignored: ineligible target "
-                    "[msg=%s emoji=%s]",
-                    mask_pii(matched.message_id),
-                    matched.emoji,
-                )
-                return
-
-            stream_name = str(target.get("display_recipient") or "").strip()
-            if not stream_name:
-                logger.info(
-                    "zulip reaction trigger ignored: no stream name [msg=%s]",
-                    mask_pii(matched.message_id),
-                )
-                return
-            if (
-                self._streams_filter is not None
-                and stream_name.lower() not in self._streams_filter
-            ):
-                logger.info(
-                    "zulip reaction trigger ignored: stream not monitored "
-                    "[stream=%s]",
-                    mask_pii(stream_name),
-                )
-                return
-            topic = str(target.get("subject") or "").strip() or "general"
-
-            logger.info(
-                "zulip reaction trigger fired [msg=%s emoji=%s sender=%s "
-                "stream=%s topic=%s]",
-                mask_pii(matched.message_id),
-                matched.emoji,
-                mask_pii(user_email),
-                mask_pii(stream_name),
-                mask_pii(topic),
-            )
-            await self._audit_logger.log_event(
-                "reaction_trigger",
-                {
-                    "message_id": matched.message_id,
-                    "emoji": matched.emoji,
-                    "sender_id": user_email,
-                    "stream": stream_name,
-                    "topic": topic,
-                },
-            )
-
-            synthetic = build_reaction_trigger_message(
-                target,
-                matched,
-                stream_name,
-                topic,
-                user_email=user_email,
-                user_name=user_name,
-            )
-            await self._handle_message(synthetic)
-        except Exception as e:
-            logger.error(
-                "zulip reaction trigger failed [msg=%s error=%s]",
-                mask_pii(matched.message_id),
-                mask_pii(str(e)),
-            )
+        await reaction_io.handle_reaction_event(self, event)
 
     async def _check_reaction_trigger_subscriptions(self) -> None:
-        """Warn about monitored streams the bot is not subscribed to (#164).
-
-        Zulip only delivers ``reaction`` events for streams the user is
-        subscribed to, while ``message`` events arrive anyway, so an
-        unsubscribed monitored stream looks healthy while the trigger silently
-        never fires.
-        """
-        if not self._reaction_trigger_cfg.enabled:
-            return
-        try:
-            result = await self._sdk_call(
-                self.client.get_subscriptions, {}, timeout=self._read_timeout
-            )
-        except Exception as e:
-            logger.warning(
-                "zulip reaction trigger subscription check failed: %s",
-                mask_pii(str(e)),
-            )
-            return
-        subscriptions = (
-            result.get("subscriptions", []) if isinstance(result, dict) else []
-        )
-        subscribed = [
-            str(s.get("name") or "")
-            for s in subscriptions
-            if isinstance(s, dict)
-        ]
-        if self._streams_filter is None:
-            # "*" cannot be enumerated, so report what we are subscribed to
-            # instead of pretending we verified the monitor set.
-            logger.info(
-                "zulip reaction triggers enabled; monitoring all streams; "
-                "subscribed to: %s",
-                ", ".join(sorted(n for n in subscribed if n)) or "(none)",
-            )
-            return
-        missing = find_unsubscribed_streams(
-            sorted(self._streams_filter), subscribed
-        )
-        if missing:
-            logger.warning(
-                "zulip reaction triggers will not fire in monitored streams "
-                "the bot is not subscribed to: %s",
-                ", ".join(missing),
-            )
-            await self._audit_logger.log_event(
-                "reaction_trigger_subscription_gap",
-                {"streams": missing},
-            )
-        else:
-            logger.info(
-                "zulip reaction triggers: bot is subscribed to every "
-                "monitored stream"
-            )
+        await reaction_io.check_reaction_trigger_subscriptions(self)
 
     # ── BasePlatformAdapter data surface (zulip.platform_api) ───────────────
     # The read/query half of the host contract lives in ``zulip.platform_api``.

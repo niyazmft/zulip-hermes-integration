@@ -44,7 +44,10 @@ LAYERS: dict[int, tuple[str, ...]] = {
     1: (
         "activity_trace", "admin_actions", "approvals", "audit_logger",
         "commands", "history", "model_picker", "policy", "probe", "prompt",
-        "reactions", "secret_guard", "settings",
+        "reactions",
+        # reaction_io (#309) imports reaction_triggers (L0) and logger (L0).
+        "reaction_io",
+        "secret_guard", "settings",
         # engagement left L0 with #314: its settings now resolve through
         # runtime_scope, so it must sit strictly above it. Its importers
         # (connection L2, inbound L3, adapter L6) are all above this level.
