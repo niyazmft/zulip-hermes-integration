@@ -42,6 +42,7 @@ PLUGIN_FILES = [
     "model_picker.py",
     "queue_manager.py",
     "rate_limiter.py",
+    "reaction_io.py",
     "reaction_triggers.py",
     "reactions.py",
     "recovery.py",
