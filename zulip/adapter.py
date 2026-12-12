@@ -57,12 +57,7 @@ from .session_queue import (
     SessionQueueConfig,
 )
 from .topic_lock import TopicLock
-from .commands import is_command
-from .policy import (
-    PolicyEngine,
-    bot_owner_address as _bot_owner_address,
-    owner_email_from_user as _owner_email_from_user,
-)
+from .policy import PolicyEngine
 from . import runtime_scope
 from .probe import (
     INSECURE_HTTP_ENV,
@@ -279,6 +274,7 @@ from . import history
 from . import model_picker
 from . import picker_io
 from . import reaction_io
+from . import history_fetch
 from .history import (
     FETCHED_HISTORY_LABEL,
     OBSERVED_HISTORY_LABEL,
@@ -750,63 +746,13 @@ class ZulipAdapter(BasePlatformAdapter):
             raise
 
     async def seed_bot_owner_dm_allowlist(self, profile: dict) -> None:
-        """Seed the DM allowlist with the bot's Zulip owner, best-effort (#214).
+        """Seed the DM allowlist with the bot owner (#214).
 
-        The recommended profile sets ``ZULIP_DM_POLICY=allowlist``, but a fresh
-        install has no address to allow-list, so the owner is read from Zulip:
-        the ``GET /users/me`` payload reports ``bot_owner_id``, which resolves to
-        an address through ``user_lookup_call`` (the SDK exposes no single
-        consistent single-user method -- issue #196).
-
-        Best-effort by design: a lookup that fails must never stop the adapter
-        connecting. Streams still work, and a DM-only problem is not worth a dead
-        bot. Every failure path ends in the loud, actionable warning that names
-        the setting which fixes it, so an operator is never left guessing why
-        nobody can DM the bot.
-
-        The resolved address is also remembered as *the* owner identity
-        (``_resolved_bot_owner_email``), because the approval authority (#228)
-        must ask the same question of the same resolver -- a second owner concept
-        is the drift the epic forbids.
+        The lookup, its fail-open warning paths and the remembered owner
+        identity live in ``zulip.history_fetch`` (issue #310). ``connect``
+        calls this by name and the tests pin the spelling.
         """
-        if not self._policy.needs_bot_owner_lookup():
-            return
-
-        target = _bot_owner_address(profile)
-        if "@" in target:
-            # The payload already named the owner, so no round-trip is needed.
-            email = target.lower()
-        else:
-            lookup, args = (
-                _user_lookup_call(self.client, target) if target else (None, ())
-            )
-            if lookup is None:
-                self._policy.report_unresolved_bot_owner()
-                return
-
-            try:
-                result = await self._sdk_call(
-                    lookup, *args, timeout=self._connect_timeout
-                )
-            except Exception as exc:
-                logger.warning(
-                    "zulip bot-owner lookup failed [error=%s]", mask_pii(str(exc))
-                )
-                self._policy.report_unresolved_bot_owner()
-                return
-
-            email = _owner_email_from_user(result)
-
-        if not email:
-            self._policy.report_unresolved_bot_owner()
-            return
-
-        if self._policy.seed_dm_allowlist(email):
-            logger.info(
-                "zulip DM allowlist seeded with the bot owner [owner=%s]",
-                mask_pii(email),
-            )
-        self._resolved_bot_owner_email = email
+        await history_fetch.seed_bot_owner_dm_allowlist(self, profile)
 
     @staticmethod
     def _validate_message_id(message_id: Any) -> int:
@@ -1944,143 +1890,34 @@ class ZulipAdapter(BasePlatformAdapter):
         report_out: list | None = None,
         require_fresh: bool = False,
     ) -> str:
-        """Quoted context prepended to the agent-facing body for one turn.
+        """Quoted context for one turn (#148, #153, #225).
 
-        Two independent sources: the observed-topic buffer (#153), which costs
-        nothing and only exists for a turn the bot was addressed in, and an
-        optional harvested slice of real topic history (#148). A normal harvest
-        is best-effort. A coordinated turn requires a fresh slice and checks
-        its result before admission. Neither block reaches a slash command
-        or a policy/rate-limit gate.
-
-        ``report_out`` is an optional one-slot collector: when given, exactly one
-        :class:`zulip.history.ContextReport` describing this turn is appended to
-        it, whether or not anything was injected. That is how the activity trace
-        learns what the model was asked to carry (issue #225) without this method
-        having to return two values.
+        The buffer read, the harvest and the report assembly live in
+        ``zulip.history_fetch`` (issue #310). ``inbound`` and the coordinated
+        turn call this by name and the tests pin the spelling.
         """
-        # Bookkeeping first (#217): a turn the bot was addressed in makes this topic
-        # part of the conversation, which is what later lets chatter here be
-        # observed at all. Deliberately independent of whether anything is quoted,
-        # and before the command guard, because a command still addressed the bot.
-        if addressed:
-            self._addressed_topics.mark(stream_id, topic)
-
-        blocks: list[str] = []
-        history_chars = history_messages = 0
-        observed_chars = observed_messages = 0
-        harvest = history.HARVEST_NOT_ATTEMPTED
-
-        # Slash commands belong to the gateway — never spend a harvest on them
-        # and never modify their body (#148, #190).
-        if not is_command(content):
-            if self._observe_group and addressed:
-                observed = self._observed_context.render(stream_id, topic)
-                if observed:
-                    blocks.append(f"{history.OBSERVED_HISTORY_LABEL}\n{observed}")
-                    observed_chars, observed_messages = history.measure_block(observed)
-
-            if require_fresh:
-                harvested, harvest = await self._harvest_history_block(
-                    stream_name, topic, require_fresh=True
-                )
-            elif self._history_mode != "off" and (
-                self._history_mode == "always" or history.history_intent_matches(content)
-            ):
-                harvested, harvest = await self._harvest_history_block(stream_name, topic)
-            else:
-                harvested = ""
-            if harvested:
-                blocks.append(f"{history.FETCHED_HISTORY_LABEL}\n{harvested}")
-                history_chars, history_messages = history.measure_block(harvested)
-
-        if report_out is not None:
-            report_out.append(
-                history.ContextReport(
-                    history_chars=history_chars,
-                    history_messages=history_messages,
-                    observed_chars=observed_chars,
-                    observed_messages=observed_messages,
-                    harvest=harvest,
-                )
-            )
-
-        if not blocks:
-            return ""
-        return "\n\n".join(blocks) + "\n\n"
+        return await history_fetch.quoted_topic_history(
+            self,
+            stream_name,
+            stream_id,
+            topic,
+            content=content,
+            addressed=addressed,
+            report_out=report_out,
+            require_fresh=require_fresh,
+        )
 
     async def _fetch_stream_history(
         self, stream_name: str, topic: str, *, require_fresh: bool = False
     ) -> list[dict]:
-        """Narrow ``[stream, topic]`` fetch of the newest topic messages (#148).
+        """Bounded topic-history fetch (#148), implemented in history_fetch.
 
-        The synchronous SDK call runs through ``_sdk_call`` so it is bounded
-        and cannot block the event loop. A non-success response yields an empty
-        list rather than an error.
+        Kept as a delegate because the harvest reaches it through the adapter
+        and the timeout/failure tests replace this attribute on the instance.
         """
-        narrow = [{"operator": "stream", "operand": stream_name}]
-        if topic or require_fresh:
-            narrow.append({"operator": "topic", "operand": topic})
-        result = await self._sdk_call(
-            self.client.get_messages,
-            {
-                "anchor": "newest",
-                "num_before": self._history_max_messages,
-                "num_after": 0,
-                "narrow": narrow,
-            },
-            timeout=history.HISTORY_FETCH_TIMEOUT,
+        return await history_fetch.fetch_stream_history(
+            self, stream_name, topic, require_fresh=require_fresh
         )
-        if isinstance(result, dict) and result.get("result") == "success":
-            messages = result.get("messages")
-            if isinstance(messages, list):
-                return messages
-        if require_fresh:
-            raise ValueError("Zulip did not return a topic history response")
-        return []
-
-    async def _harvest_history_block(
-        self, stream_name: str, topic: str, *, require_fresh: bool = False
-    ) -> tuple[str, str]:
-        """Best-effort quoted slice of the real topic history (#148).
-
-        Returns ``(text, outcome)``. The outcome is what the status board needs
-        (issue #225): a harvest that timed out, one that failed and one that
-        simply found nothing all yield no text, and conflating them makes a slow
-        realm look like an empty one.
-
-        Streams/topics only — DMs have their own per-user sessions and are
-        never harvested across. Any error response or timeout is logged and
-        dropped, so a slow or failing Zulip API can never fail or unboundedly
-        delay a dispatch.
-        """
-        try:
-            fetch = (
-                self._fetch_stream_history(stream_name, topic, require_fresh=True)
-                if require_fresh else self._fetch_stream_history(stream_name, topic)
-            )
-            messages = await asyncio.wait_for(fetch, timeout=history.HISTORY_FETCH_TIMEOUT)
-        except asyncio.TimeoutError:
-            logger.warning(
-                "zulip history harvest timed out (dropped) [stream=%s topic=%s]",
-                mask_pii(stream_name),
-                mask_pii(topic),
-            )
-            return "", history.HARVEST_TIMEOUT
-        except Exception as e:
-            logger.warning(
-                "zulip history harvest failed (dropped): %s", mask_pii(str(e))
-            )
-            return "", history.HARVEST_FAILED
-        if not messages:
-            return "", history.HARVEST_EMPTY
-        text = history.render_history_block(
-            messages,
-            max_messages=self._history_max_messages,
-            window_hours=self._history_window_hours,
-            max_chars=self._history_max_chars,
-        )
-        return text, (history.HARVEST_INJECTED if text else history.HARVEST_EMPTY)
 
     async def _handle_message(self, message: dict):
         """Process an incoming Zulip message.
