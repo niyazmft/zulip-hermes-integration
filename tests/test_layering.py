@@ -69,7 +69,12 @@ LAYERS: dict[int, tuple[str, ...]] = {
     # for inbound attachment handling, exactly as outbound already did.
     3: ("cli", "inbound", "outbound"),
     4: ("inbound_queue", "routing"),
-    5: ("tracing",),
+    5: (
+        "tracing",
+        # topic_commands (#312) imports routing (L4) for the conversation-id
+        # regex and logger (L0); its only importer is the adapter (L6).
+        "topic_commands",
+    ),
     6: ("adapter",),
     7: ("__init__",),
 }
