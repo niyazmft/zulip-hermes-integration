@@ -15,13 +15,14 @@ through to the gateway.
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Callable
 from dataclasses import dataclass
 
 from .logger import mask_pii
 
-logger = __import__("logging").getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 
 # The host's own exec-approval decision commands. Recognised (not consumed) so
