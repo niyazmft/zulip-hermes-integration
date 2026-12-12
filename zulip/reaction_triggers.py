@@ -96,6 +96,14 @@ class ReactionTriggerConfig:
 
     @classmethod
     def from_env(cls) -> "ReactionTriggerConfig":
+        """Build from the process environment -- the *legacy* path.
+
+        Deliberately keeps ``os.getenv``: this module is L0 and so is
+        ``runtime_scope``, and the layering guard forbids same-level imports,
+        so it cannot resolve through the ambient profile scope. The adapter's
+        live path is ``_resolve_reaction_triggers``, which does (issue #314);
+        this method is the env-only baseline the profile-gate contract pins.
+        """
         def truthy(val: str) -> bool:
             return val.strip().lower() not in ("", "false", "0", "no", "off")
 
