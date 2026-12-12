@@ -17,6 +17,13 @@ import pytest
 import zulip.adapter as adapter_module
 import zulip.zulip_client as zulip_client_module
 from zulip.adapter import ZulipAdapter
+from zulip.engagement import (
+    DEFAULT_TTL_MINUTES,
+    MODE_OFF,
+    MODE_STICKY_TOPIC,
+    SCOPE_USER,
+    EngagementConfig,
+)
 from zulip.media import DEFAULT_MAX_MB, resolve_media_max_mb
 from zulip.policy import PolicyEngine
 from zulip.reactions import ReactionConfig
@@ -166,6 +173,45 @@ def test_profile_without_zulip_config_does_not_inherit_the_process_env(
     assert adapter.api_key == ""
     assert adapter.site == ""
     assert adapter._data_dir == str(tmp_path / "empty")
+
+
+def test_engagement_settings_do_not_leak_between_profiles(
+    hermes, tmp_path, monkeypatch
+):
+    """Issue #314: engagement read ``os.getenv``, i.e. the process environment.
+
+    Under ``gateway.multiplex_profiles`` that environment belongs to whichever
+    profile loaded first, so a second profile inherited the first one's
+    engagement mode, TTL and notice setting. Each scope here must answer only
+    from its own values, even though the process env carries Alice's.
+    """
+    monkeypatch.setenv("ZULIP_ENGAGEMENT_MODE", "sticky_topic")
+    monkeypatch.setenv("ZULIP_ENGAGEMENT_SCOPE", "topic")
+    monkeypatch.setenv("ZULIP_ENGAGEMENT_TTL_MINUTES", "90")
+    monkeypatch.setenv("ZULIP_ENGAGEMENT_EXPIRY_NOTICE", "false")
+
+    hermes.install(
+        {
+            "ZULIP_ENGAGEMENT_MODE": "sticky_topic",
+            "ZULIP_ENGAGEMENT_SCOPE": "topic",
+            "ZULIP_ENGAGEMENT_TTL_MINUTES": "90",
+            "ZULIP_ENGAGEMENT_EXPIRY_NOTICE": "false",
+        },
+        tmp_path / "alice",
+    )
+    alice = EngagementConfig.from_env()
+    assert alice.mode == MODE_STICKY_TOPIC
+    assert alice.scope == "topic"
+    assert alice.ttl_seconds == 90 * 60
+    assert alice.expiry_notice is False
+
+    # Bob's profile sets none of them. The process env still does.
+    hermes.install({}, tmp_path / "bob")
+    bob = EngagementConfig.from_env()
+    assert bob.mode == MODE_OFF
+    assert bob.scope == SCOPE_USER
+    assert bob.ttl_seconds == DEFAULT_TTL_MINUTES * 60
+    assert bob.expiry_notice is True
 
 
 def test_module_resolvers_follow_the_active_profile(hermes, tmp_path):

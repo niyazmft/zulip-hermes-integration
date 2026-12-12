@@ -35,7 +35,7 @@ PKG_DIR = pathlib.Path(__file__).resolve().parent.parent / "zulip"
 # strictly lower levels. Derived from the graph by longest-path depth.
 LAYERS: dict[int, tuple[str, ...]] = {
     0: (
-        "conversations", "dedupe_store", "display_names", "engagement",
+        "conversations", "dedupe_store", "display_names",
         "fallback_reader", "logger", "queue_manager", "rate_limiter",
         "reaction_triggers", "recovery", "refs", "runtime_scope",
         "session_queue", "text_utils", "topic_lock", "updater", "version", "workspace",
@@ -45,6 +45,10 @@ LAYERS: dict[int, tuple[str, ...]] = {
         "activity_trace", "admin_actions", "approvals", "audit_logger",
         "commands", "history", "model_picker", "policy", "probe", "prompt",
         "reactions", "secret_guard", "settings",
+        # engagement left L0 with #314: its settings now resolve through
+        # runtime_scope, so it must sit strictly above it. Its importers
+        # (connection L2, inbound L3, adapter L6) are all above this level.
+        "engagement",
     ),
     2: ("approval_outcomes", "connection", "media", "pairing", "platform_api"),
     # inbound joined level 3 with #271: it now imports media, the owning module

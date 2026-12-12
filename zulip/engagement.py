@@ -19,11 +19,12 @@ engagement can never leak across topics or streams.
 from __future__ import annotations
 
 import logging
-import os
 import re
 import time
 from dataclasses import dataclass
 from typing import Optional
+
+from . import runtime_scope
 
 logger = logging.getLogger(__name__)
 
@@ -115,8 +116,15 @@ def is_bot_sender(
     return is_bot_address(email)
 
 
-def _env_truthy(name: str, default: str = "true") -> bool:
-    raw = os.getenv(name, default).strip().lower()
+def _setting_truthy(name: str, default: str = "true") -> bool:
+    """Read a boolean setting through the profile-scoped resolver (issue #314).
+
+    ``os.getenv`` reads the *process* environment, which under
+    ``gateway.multiplex_profiles`` belongs to whichever profile loaded first;
+    ``runtime_scope`` resolves through the ambient profile scope instead. The
+    falsey spellings are the same set ``settings`` and ``reactions`` accept.
+    """
+    raw = (runtime_scope.get_setting(name, default) or "").strip().lower()
     return raw not in ("false", "0", "", "no", "off")
 
 
@@ -132,7 +140,12 @@ class EngagementConfig:
 
     @classmethod
     def from_env(cls) -> "EngagementConfig":
-        mode = os.getenv("ZULIP_ENGAGEMENT_MODE", MODE_OFF).strip().lower()
+        # Mode and scope go through the preset gate like the other feature
+        # resolvers; engagement is not a recommended-profile knob today, so this
+        # equals get_setting unless a preset later adds it (issue #314).
+        mode = (
+            runtime_scope.effective_value("ZULIP_ENGAGEMENT_MODE", MODE_OFF) or ""
+        ).strip().lower()
         if mode not in _VALID_MODES:
             logger.warning(
                 "ZULIP_ENGAGEMENT_MODE=%r is not one of %s; disabling engagement",
@@ -141,7 +154,9 @@ class EngagementConfig:
             )
             mode = MODE_OFF
 
-        scope = os.getenv("ZULIP_ENGAGEMENT_SCOPE", SCOPE_USER).strip().lower()
+        scope = (
+            runtime_scope.effective_value("ZULIP_ENGAGEMENT_SCOPE", SCOPE_USER) or ""
+        ).strip().lower()
         if scope not in _VALID_SCOPES:
             logger.warning(
                 "ZULIP_ENGAGEMENT_SCOPE=%r is not one of %s; falling back to %r",
@@ -165,13 +180,13 @@ class EngagementConfig:
             mode=mode,
             scope=scope,
             ttl_seconds=ttl_min * 60.0,
-            expiry_notice=_env_truthy("ZULIP_ENGAGEMENT_EXPIRY_NOTICE", "true"),
+            expiry_notice=_setting_truthy("ZULIP_ENGAGEMENT_EXPIRY_NOTICE", "true"),
             expiry_scan_seconds=scan_seconds,
         )
 
     @staticmethod
     def _positive_float(name: str, default: float) -> float:
-        raw = os.getenv(name, str(default)).strip()
+        raw = (runtime_scope.get_setting(name, str(default)) or str(default)).strip()
         try:
             value = float(raw)
         except ValueError:
