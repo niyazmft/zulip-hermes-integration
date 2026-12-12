@@ -27,6 +27,7 @@ PLUGIN_FILES = [
     "engagement.py",
     "fallback_reader.py",
     "history.py",
+    "history_fetch.py",
     "inbound.py",
     "inbound_queue.py",
     "logger.py",
