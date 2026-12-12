@@ -373,31 +373,14 @@ class PolicyEngine:
         )
 
     def can_dm(self, email: str) -> bool:
-        """Return True if this email is allowed to DM the bot."""
-        email = email.strip().lower()
+        """Return True if this email is allowed to DM the bot.
 
-        if self.mode == POLICY_OPEN:
-            return True
-
-        if self.mode == POLICY_DISABLED:
-            return False
-
-        if self.mode == POLICY_ALLOWLIST:
-            return email in self.allowlist
-
-        if self.mode == POLICY_PAIRING:
-            # Paired emails are stored in allowlist dynamically
-            if email in self.allowlist:
-                return True
-            # Check if they have a valid pairing code
-            code = self._email_to_code.get(email)
-            if code:
-                pc = self._pairing_codes.get(code)
-                if pc and not pc.used and (time.time() - pc.created_at) < self._pairing_ttl:
-                    return False  # Has code but not yet approved
-            return False
-
-        return True  # Default fallback
+        The boolean view of :meth:`check_dm`. It delegates rather than
+        repeating the mode switch, so the four modes cannot diverge; under
+        ``pairing`` an unpaired sender is still refused, and the code that
+        :meth:`check_dm` mints for them is simply not returned here.
+        """
+        return self.check_dm(email)[0]
 
     def can_group_message(self, email: str) -> bool:
         """Return True if this email is allowed to send stream messages.

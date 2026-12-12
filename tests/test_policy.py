@@ -95,6 +95,58 @@ class TestPolicyPairing:
         assert p.can_dm("user@example.com") is False
 
 
+class TestCanDmIsTheBooleanView:
+    """Issue #315: ``can_dm`` must never drift from ``check_dm``.
+
+    The two used to carry separate mode switches; a new mode added to one but
+    not the other would silently disagree. These assertions pin the wrapper
+    contract for every mode, including the emails that sit either side of the
+    allowlist boundary.
+    """
+
+    @pytest.mark.parametrize(
+        "env,mode,allowed_email,blocked_email",
+        [
+            ({}, "open", "anyone@example.com", None),
+            ({"ZULIP_DM_POLICY": "disabled"}, "disabled", None, "anyone@example.com"),
+            (
+                {
+                    "ZULIP_DM_POLICY": "allowlist",
+                    "ZULIP_ALLOWED_USERS": "alice@test.com",
+                },
+                "allowlist",
+                "alice@test.com",
+                "bob@test.com",
+            ),
+            ({"ZULIP_DM_POLICY": "pairing"}, "pairing", "approved@example.com", None),
+        ],
+    )
+    def test_can_dm_equals_check_dm(
+        self, monkeypatch, env, mode, allowed_email, blocked_email
+    ):
+        for key, value in env.items():
+            monkeypatch.setenv(key, value)
+        p = PolicyEngine()
+        assert p.mode == mode
+
+        if allowed_email is not None:
+            if mode == "pairing":
+                p.approve_email(allowed_email)
+            assert p.can_dm(allowed_email) is p.check_dm(allowed_email)[0]
+
+        if blocked_email is not None:
+            assert p.can_dm(blocked_email) is p.check_dm(blocked_email)[0]
+
+    def test_pairing_unknown_is_refused_by_both(self, monkeypatch):
+        """The wrapper mints a code underneath, but the answer is still False."""
+        monkeypatch.setenv("ZULIP_DM_POLICY", "pairing")
+        p = PolicyEngine()
+        assert p.can_dm("newbie@example.com") is False
+        allowed, code = p.check_dm("newbie@example.com")
+        assert allowed is False
+        assert code is not None
+
+
 class TestPolicyStatus:
     def test_status_open(self, monkeypatch):
         monkeypatch.setenv("ZULIP_DM_POLICY", "open")
