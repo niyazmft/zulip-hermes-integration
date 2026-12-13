@@ -137,6 +137,31 @@ class TestTheOtherGatesSurvive:
         assert a.handle_message.call_count == 1
 
     @pytest.mark.asyncio
+    async def test_blocked_dm_cannot_run_a_plugin_command(
+        self, mock_platform_config, monkeypatch
+    ):
+        """DM policy runs before command interception: a denied DM gets the
+        policy notice, not the command's answer."""
+        a = _build(
+            mock_platform_config, monkeypatch, ZULIP_DM_POLICY="disabled"
+        )
+        await a._handle_message(_dm("/streams"))
+
+        sent = [c.args[0] for c in a.client.send_message.call_args_list]
+        assert any("disabled" in s.get("content", "") for s in sent)
+        assert not any("Stream management" in s.get("content", "") for s in sent)
+        assert a.handle_message.call_count == 0
+
+    @pytest.mark.asyncio
+    async def test_an_allowed_dm_still_gets_plugin_commands(
+        self, mock_platform_config, monkeypatch
+    ):
+        a = _build(mock_platform_config, monkeypatch, ZULIP_DM_POLICY="open")
+        await a._handle_message(_dm("/streams"))
+        sent = [c.args[0] for c in a.client.send_message.call_args_list]
+        assert any("Stream management" in s.get("content", "") for s in sent)
+
+    @pytest.mark.asyncio
     async def test_command_under_soft_gate_is_still_observed_not_addressed(
         self, mock_platform_config, monkeypatch
     ):

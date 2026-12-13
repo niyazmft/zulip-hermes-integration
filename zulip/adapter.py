@@ -1377,14 +1377,23 @@ class ZulipAdapter(BasePlatformAdapter):
         stream_name = str(message.get("display_recipient") or "")
         if not self._stream_monitored(stream_name):
             return
+        # Group policy is "who may send stream messages to the bot", so a
+        # sender it refuses must not influence a later allowed turn through
+        # this buffer. Observation runs before the policy gate on the live
+        # path; the check is repeated here, where the text is actually kept.
+        sender_email = str(message.get("sender_email") or "")
+        if not self._policy.can_group_message(sender_email):
+            return
         text = strip_html_to_text(content or "").strip()
         if not text:
             return
         sender = (
             str(message.get("sender_full_name") or "").strip()
-            or str(message.get("sender_email") or "").strip()
+            or sender_email.strip()
             or "Unknown"
         )
+        # Collapse newlines: a display name must not fabricate quoted lines.
+        sender = " ".join(sender.split())[:80]
         topic = str(message.get("subject") or "")
         stream_id = message.get("stream_id")
 

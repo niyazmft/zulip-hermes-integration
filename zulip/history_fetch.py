@@ -240,6 +240,20 @@ async def harvest_history_block(
         return "", history.HARVEST_FAILED
     if not messages:
         return "", history.HARVEST_EMPTY
+    # Group policy decides who may send stream messages to the bot. Quoted
+    # history is fed into an allowed user's turn, so a sender the policy
+    # refuses must not enter it -- otherwise an excluded account can inject
+    # instructions into someone else's run. A set lookup per message, bounded
+    # by ZULIP_HISTORY_MAX_MESSAGES, with no network cost.
+    messages = [
+        message
+        for message in messages
+        if adapter._policy.can_group_message(
+            str(message.get("sender_email") or "")
+        )
+    ]
+    if not messages:
+        return "", history.HARVEST_EMPTY
     text = history.render_history_block(
         messages,
         max_messages=adapter._history_max_messages,

@@ -102,6 +102,22 @@ class TestPluginCommands:
         assert handle_command("/pin 42", "dm:1", "a@x.com", "Alice").handled is True
         assert handle_command("/unpin 42", "dm:1", "a@x.com", "Alice").handled is True
 
+    def test_a_user_argument_cannot_break_the_code_span(self):
+        """A newline would close the span and let the *bot* post arbitrary
+        Markdown (links, mentions). The argument stays on one line."""
+        result = handle_command(
+            "/user x`\n\n**click** [here](https://evil.example) @**all**",
+            "dm:1",
+            "a@x.com",
+            "Alice",
+        )
+        assert result.handled is True
+        tail = result.reply.split("user `", 1)[1]
+        assert "\n" not in tail, "the argument cannot close the code span"
+        assert tail.count("`") == 1
+        # Still inside the span after flattening, so Zulip renders it literally.
+        assert "@**all**" in tail
+
 
 class TestCommandErrorHandling:
     def test_handler_exception_returns_error(self):

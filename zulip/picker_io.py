@@ -155,6 +155,14 @@ async def send_model_picker(
     # When nothing was recorded the first click binds it instead — still one
     # owner, still single-use, and never worse than an open form.
     initiator = adapter._picker_initiators.pop(str(chat_id), "")
+    if not initiator:
+        # DM sessions rotate to ``dm:<ids>:session:<n>`` after the configured
+        # turn limit, while the initiating message stores the base id. Without
+        # this fallback the rotated picker has no owner and binds to the first
+        # clicker -- in a group DM, any member.
+        base = str(chat_id).split(":session:", 1)[0]
+        if base != str(chat_id):
+            initiator = adapter._picker_initiators.pop(base, "")
     topic = None
     try:
         target = _parse_target(chat_id)
@@ -456,7 +464,9 @@ async def handle_pick_model_command(
             await _picker_notice(
                 adapter,
                 state,
-                f"No provider matching `{argument}` — showing all providers.",
+                "No provider matching `"
+                + " ".join(str(argument or "").replace("`", "'").split())
+                + "` — showing all providers.",
             )
 
     if argument and start_at:

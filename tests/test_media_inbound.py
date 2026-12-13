@@ -1,6 +1,7 @@
 """Tests for zulip.media — inbound attachment handling."""
 
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 import tempfile
 
@@ -583,6 +584,49 @@ class TestFetchUpload:
                 )
         get.assert_not_called()
 
+    @pytest.mark.parametrize(
+        "path",
+        [
+            # requests normalises dot segments before sending, so this would
+            # reach /api/v1/messages with the bot's Authorization header.
+            "/user_uploads/1/a/b/../../../../api/v1/messages",
+            "/user_uploads/1/a/b/%2e%2e/%2e%2e/api/v1/messages",
+            "/user_uploads/1/a/b/..%2f..%2fapi/v1/messages",
+            "/user_uploads/1/a/b/%5c..%5capi/v1/messages",
+            "/user_uploads/1/a//b",
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_traversal_paths_are_refused_without_a_request(self, path):
+        from zulip.media import MediaRefused, fetch_upload
+
+        with patch("requests.get") as get:
+            with pytest.raises(MediaRefused, match="plain upload path"):
+                await fetch_upload(
+                    self.BASE + path,
+                    "auth123",
+                    max_bytes=1024,
+                    base_url=self.BASE,
+                )
+        get.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "suffix", ["?anchor=newest", "#fragment"]
+    )
+    @pytest.mark.asyncio
+    async def test_query_and_fragment_are_refused(self, suffix):
+        from zulip.media import MediaRefused, fetch_upload
+
+        with patch("requests.get") as get:
+            with pytest.raises(MediaRefused, match="plain upload path"):
+                await fetch_upload(
+                    self.BASE + "/user_uploads/1/a/b.png" + suffix,
+                    "auth123",
+                    max_bytes=1024,
+                    base_url=self.BASE,
+                )
+        get.assert_not_called()
+
     @pytest.mark.asyncio
     async def test_a_redirect_is_refused_not_followed(self):
         from zulip.media import MediaRefused, fetch_upload
@@ -637,6 +681,93 @@ class TestFetchUpload:
                     max_bytes=1024,
                     base_url=self.BASE,
                 )
+
+
+class TestInboundUploadCaps:
+    """One message cannot turn into an unbounded number of downloads."""
+
+    @pytest.mark.asyncio
+    async def test_only_a_bounded_number_of_urls_are_fetched(self, monkeypatch):
+        from zulip import media
+
+        content = " ".join(
+            f"/user_uploads/1/a/f{i}.png"
+            for i in range(media.MAX_INBOUND_UPLOADS + 3)
+        )
+        calls = []
+
+        async def fake_fetch(url, auth, max_bytes, base_url):
+            calls.append(url)
+            return {
+                "data": b"x",
+                "content_type": "image/png",
+                "filename": "x.png",
+            }
+
+        monkeypatch.setattr(media, "fetch_upload", fake_fetch)
+        monkeypatch.setattr(
+            media,
+            "cache_inbound_upload",
+            lambda *a, **k: {
+                "path": "/tmp/x",
+                "media_type": "image/png",
+                "kind": "image",
+            },
+        )
+        adapter = SimpleNamespace(
+            site="https://z.com", email="bot@z.com", api_key="key"
+        )
+
+        result = await media.collect_inbound_media(adapter, content)
+
+        assert len(calls) == media.MAX_INBOUND_UPLOADS
+        assert any("only the first" in refusal for refusal in result.refusals)
+
+    @pytest.mark.asyncio
+    async def test_total_bytes_bound_stops_the_loop(self, monkeypatch):
+        from zulip import media
+
+        content = " ".join(
+            f"/user_uploads/1/a/f{i}.png" for i in range(4)
+        )
+        seen_max = []
+
+        async def fake_fetch(url, auth, max_bytes, base_url):
+            seen_max.append(max_bytes)
+            return {
+                "data": b"xxx",
+                "content_type": "image/png",
+                "filename": "x.png",
+            }
+
+        monkeypatch.setattr(media, "fetch_upload", fake_fetch)
+        monkeypatch.setattr(media, "MAX_INBOUND_TOTAL_BYTES", 5)
+        monkeypatch.setattr(
+            media,
+            "cache_inbound_upload",
+            lambda *a, **k: {
+                "path": "/tmp/x",
+                "media_type": "image/png",
+                "kind": "image",
+            },
+        )
+        adapter = SimpleNamespace(
+            site="https://z.com", email="bot@z.com", api_key="key"
+        )
+
+        result = await media.collect_inbound_media(adapter, content)
+
+        # First gets the whole budget; second gets the remainder; then stop.
+        assert seen_max == [5, 2]
+        assert any("total download limit" in refusal for refusal in result.refusals)
+
+    def test_a_lying_content_length_cannot_unbound_the_read(self):
+        from zulip.media import MediaRefused, _read_response_capped
+
+        response = MagicMock()
+        response.iter_content = lambda size: iter([b"x" * 8])
+        with pytest.raises(MediaRefused, match="larger than"):
+            _read_response_capped(response, 5)
 
 
 class TestCacheInboundUpload:

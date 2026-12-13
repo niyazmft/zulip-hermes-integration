@@ -38,6 +38,7 @@ from . import history
 from . import outbound
 from . import routing
 from .logger import mask_pii
+from .secret_guard import block_secret_leaks_enabled, redact_secrets
 from .zulip_client import parse_target
 
 # Per-task session context published by the gateway (epic #139 / #159). Guarded
@@ -446,6 +447,31 @@ async def recover_interrupted_traces(adapter: Any) -> int:
     return recovered
 
 
+def redact_trace_content(adapter: Any, content: str) -> str:
+    """Known host credentials out of a trace write (SECURITY.md non-guarantee #3).
+
+    Trace messages are posted and edited through the SDK, not through
+    ``send()``, so the outbound secret guard never sees them. They are still
+    agent-authored text in a room every topic member can read, so the same
+    known-secret list is applied here. Best-effort by contract: a trace must
+    never fail to render because the guard could not be consulted.
+    """
+    if not content or not block_secret_leaks_enabled():
+        return content
+    try:
+        secrets = adapter._known_secrets()
+    except Exception:
+        return content
+    if not secrets:
+        return content
+    redacted, count = redact_secrets(content, secrets)
+    if count:
+        logger.warning(
+            "zulip activity trace redacted %d host credential(s)", count
+        )
+    return redacted
+
+
 def start_trace(adapter: Any, event: Any) -> None:
     """Begin a trace for a work item. Never raises, never blocks the run."""
     if not adapter._trace_cfg.enabled:
@@ -465,6 +491,7 @@ def start_trace(adapter: Any, event: Any) -> None:
         title = str(metadata["trace_title"])
 
     async def post(content: str) -> Optional[int]:
+        content = redact_trace_content(adapter, content)
         payload = trace_payload(adapter, chat_id, metadata, content)
         if payload is None:
             return None
@@ -495,6 +522,7 @@ def start_trace(adapter: Any, event: Any) -> None:
         return message_id
 
     async def edit(message_id: int, content: str) -> bool:
+        content = redact_trace_content(adapter, content)
         result = await adapter._sdk_call(
             adapter.client.update_message,
             {"message_id": message_id, "content": content},

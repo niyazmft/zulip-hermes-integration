@@ -11,14 +11,20 @@ import errno
 import logging
 import os
 import re
+import stat
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 from urllib.parse import urljoin, urlparse, unquote
 
 from . import runtime_scope
 from .logger import mask_pii
+from .secret_guard import (
+    KnownSecret,
+    describe_leaked_secrets,
+    find_leaked_secrets,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +47,13 @@ UPLOAD_PATH_RE = re.compile(
 )
 
 DEFAULT_MAX_MB = 5
+
+#: Per-message bounds on inbound attachment fetching. The per-file cap alone
+#: does not bound the work: one message can carry hundreds of distinct upload
+#: links, and each is an authenticated download and a disk write. These are
+#: safety limits, not a user-facing setting -- a normal reply has one or two.
+MAX_INBOUND_UPLOADS = 10
+MAX_INBOUND_TOTAL_BYTES = 25 * 1024 * 1024
 
 
 # --- Upload denylist (Issue #138) ---
@@ -72,6 +85,13 @@ _DENY_NAME_PATTERNS = (
     # our own persisted state, by the names the stores actually use
     re.compile(r"^zulip_allowlist\.json$", re.IGNORECASE),
     re.compile(r"^zulip_(dedupe|queue)_.+\.json$", re.IGNORECASE),
+    # Conversation/session registry (topics, session ids), durable trace
+    # records (chat ids, topics, message ids) and the display-name cache
+    # (user ids/names): cross-user metadata, not credentials, but still not
+    # something a prompt-injected agent should be able to publish.
+    re.compile(r"^zulip_conversations_.+\.db(-wal|-shm)?$", re.IGNORECASE),
+    re.compile(r"^zulip_traces_.+\.json$", re.IGNORECASE),
+    re.compile(r"^zulip_display_names\.json$", re.IGNORECASE),
 )
 _DENY_DIR_PARTS = frozenset({"credentials", "sessions", "transcripts"})
 
@@ -82,7 +102,30 @@ class SensitiveUploadRefused(ValueError):
     Subclasses ValueError so existing callers and tests keep catching it, but
     the candidate loop re-raises it explicitly rather than treating it as a
     miss — see :func:`upload_file_to_zulip`.
+
+    ``reason`` is the rule that fired, safe to write to the audit log. The
+    exception *message* names the candidate path, which may itself be
+    sensitive (the denylist exists for files named after a credential), so the
+    audit records this token rather than the message.
     """
+
+    def __init__(self, message: str, *, reason: str = "sensitive file"):
+        super().__init__(message)
+        self.reason = reason
+
+
+def upload_error_summary(exc: Exception) -> str:
+    """A log-safe one-liner for a refused or failed upload.
+
+    A :class:`SensitiveUploadRefused` carries the candidate path in its message
+    (which may itself be the credential -- that is the case the denylist
+    exists for). Log the rule token instead; for every other error, mask the
+    message as usual.
+    """
+    reason = getattr(exc, "reason", None)
+    if reason:
+        return f"refused: {reason}"
+    return mask_pii(str(exc))
 
 
 def deny_reason(path: Path) -> Optional[str]:
@@ -126,7 +169,7 @@ async def _audit_refused_upload(
             "media_upload_blocked",
             {
                 "file": mask_pii(str(file_path)),
-                "reason": str(error),
+                "reason": getattr(error, "reason", "sensitive file"),
                 "direction": "outbound",
             },
         )
@@ -225,9 +268,15 @@ async def download_upload(
     except ImportError:
         raise ImportError("requests package required for media download")
 
-    base_origin = urlparse(base_url).netloc
+    base = urlparse(base_url)
     target = urlparse(url)
-    if target.netloc != base_origin or "/user_uploads/" not in target.path:
+    if (
+        target.scheme != base.scheme
+        or target.netloc != base.netloc
+        or target.query
+        or target.fragment
+        or not _is_plain_upload_path(target.path)
+    ):
         raise ValueError("Refusing to download from non-Zulip origin")
 
     def _fetch():
@@ -236,6 +285,7 @@ async def download_upload(
             headers={"Authorization": f"Basic {auth_header}"},
             stream=True,
             timeout=30,
+            allow_redirects=False,
         )
 
     response = await asyncio.to_thread(_fetch)
@@ -265,6 +315,39 @@ async def download_upload(
     return {"path": path, "content_type": content_type, "filename": filename}
 
 
+def _read_response_capped(response: Any, max_bytes: int) -> bytes:
+    """Read a response body without trusting ``Content-Length``.
+
+    ``response.content`` materialises the whole body first, so the size check
+    after it is too late for a chunked or lying response. Stream instead and
+    stop at the cap. The ``.content`` fallback keeps simple response objects
+    (and the tests' mocks) working.
+    """
+    chunks: list[bytes] = []
+    total = 0
+    reader = getattr(response, "iter_content", None)
+    if callable(reader):
+        for chunk in reader(64 * 1024):
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > max_bytes:
+                raise MediaRefused(
+                    "the upload is larger than the allowed limit "
+                    f"({total} > {max_bytes} bytes)"
+                )
+            chunks.append(chunk)
+    if chunks:
+        return b"".join(chunks)
+    data = response.content
+    if len(data) > max_bytes:
+        raise MediaRefused(
+            "the upload is larger than the allowed limit "
+            f"({len(data)} > {max_bytes} bytes)"
+        )
+    return data
+
+
 async def fetch_upload(
     url: str, auth_header: str, max_bytes: int, base_url: str
 ) -> dict:
@@ -285,12 +368,14 @@ async def fetch_upload(
     """
     base = urlparse(base_url)
     target = urlparse(url)
-    if (
-        target.scheme != base.scheme
-        or target.netloc != base.netloc
-        or not target.path.startswith("/user_uploads/")
-    ):
+    if target.scheme != base.scheme or target.netloc != base.netloc:
         raise MediaRefused("not an upload on this Zulip site")
+    if (
+        target.query
+        or target.fragment
+        or not _is_plain_upload_path(target.path)
+    ):
+        raise MediaRefused("not a plain upload path on this Zulip site")
 
     try:
         import requests
@@ -329,18 +414,42 @@ async def fetch_upload(
         except ValueError:
             pass  # a malformed header is a claim we cannot use; the body check stands
 
-    data = response.content
-    if len(data) > max_bytes:
-        raise MediaRefused(
-            f"the upload is larger than the allowed limit "
-            f"({len(data)} > {max_bytes} bytes)"
-        )
+    data = _read_response_capped(response, max_bytes)
 
     return {
         "data": data,
         "content_type": response.headers.get("Content-Type", "application/octet-stream"),
         "filename": _resolve_filename(url, response.headers.get("Content-Disposition")),
     }
+
+
+def _is_plain_upload_path(path: str) -> bool:
+    """Whether ``path`` is a plain ``/user_uploads/...`` path.
+
+    The path in a message is attacker-supplyable. ``requests`` normalises dot
+    segments before it sends the request, so a check that only tests
+    ``startswith("/user_uploads/")`` on the *unparsed* string is not enough:
+    ``/user_uploads/1/a/b/../../../../api/v1/messages`` reaches
+    ``/api/v1/messages`` with the bot's ``Authorization`` header. A query or
+    fragment is refused too -- a real upload URL carries neither, and a query
+    is how the traversal is turned into a useful API call.
+
+    Decode once before inspecting segments: ``%2e%2e`` is ``..`` to the
+    server, and ``%2f``/``%5c`` can introduce a separator a client-side
+    segment split would miss. Reject backslashes and NULs outright; the
+    server's treatment of them is not portable.
+    """
+    if not path.startswith("/user_uploads/"):
+        return False
+    if "\\" in path or "\x00" in path:
+        return False
+    decoded = unquote(path)
+    if "\\" in decoded or "\x00" in decoded:
+        return False
+    segments = decoded.split("/")
+    # segments[0] is the leading empty string; every later segment must be a
+    # real name. An empty segment (`//`) is a separator trick, not a filename.
+    return all(segment not in ("", ".", "..") for segment in segments[2:])
 
 
 def _resolve_filename(url: str, content_disposition: Optional[str]) -> str:
@@ -448,14 +557,32 @@ async def collect_inbound_media(adapter: Any, content: str) -> InboundMedia:
     if not urls:
         return result
 
+    if len(urls) > MAX_INBOUND_UPLOADS:
+        result.refusals.append(
+            f"[only the first {MAX_INBOUND_UPLOADS} attachments were read; "
+            f"{len(urls) - MAX_INBOUND_UPLOADS} more were not]"
+        )
+        urls = urls[:MAX_INBOUND_UPLOADS]
+
     max_bytes = resolve_media_max_mb() * 1024 * 1024
+    total_bytes = 0
     auth = _basic_auth(
         getattr(adapter, "email", "") or "", getattr(adapter, "api_key", "") or ""
     )
 
     for url in urls:
+        remaining = MAX_INBOUND_TOTAL_BYTES - total_bytes
+        if remaining <= 0:
+            result.refusals.append(
+                "[the message's attachments exceed the total download limit; "
+                "the rest were not read]"
+            )
+            break
         try:
-            fetched = await fetch_upload(url, auth, max_bytes, adapter.site)
+            fetched = await fetch_upload(
+                url, auth, min(max_bytes, remaining), adapter.site
+            )
+            total_bytes += len(fetched["data"])
             cached = await asyncio.to_thread(
                 cache_inbound_upload,
                 fetched["data"],
@@ -481,11 +608,51 @@ async def collect_inbound_media(adapter: Any, content: str) -> InboundMedia:
     return result
 
 
+def _scan_for_known_secrets(
+    stream: Any, secrets: Sequence[KnownSecret]
+) -> list[KnownSecret]:
+    """Known credentials whose value appears anywhere in ``stream``.
+
+    A file is the obvious way around a guard that scans only message *text*:
+    the agent reads a credential and attaches it under a harmless name. This
+    reads the already-open stream in bounded chunks, keeping ``len(value)-1``
+    bytes of overlap so a value split across two chunks is still found. It
+    never logs or returns the value -- only the :class:`KnownSecret` names,
+    which are safe to audit.
+
+    Called through ``asyncio.to_thread`` so a large attachment cannot block the
+    event loop. The caller seeks back to zero afterwards.
+    """
+    values = [
+        (secret, secret.value.encode("utf-8"))
+        for secret in secrets
+        if secret.value
+    ]
+    if not values:
+        return []
+    keep = max(len(value) for _secret, value in values) - 1
+    hits: list[KnownSecret] = []
+    tail = b""
+    while True:
+        chunk = stream.read(1024 * 1024)
+        if not chunk:
+            break
+        window = tail + chunk
+        for secret, value in values:
+            if secret not in hits and value in window:
+                hits.append(secret)
+                if len(hits) == len(values):
+                    return hits
+        tail = window[-keep:] if keep > 0 else b""
+    return hits
+
+
 async def upload_file_to_zulip(
     client: Any,
     file_path: str,
     data_dir: str,
     account_id: Optional[str] = None,
+    secrets: Optional[Sequence[KnownSecret]] = None,
 ) -> str:
     """Upload a local file to Zulip server.
 
@@ -494,6 +661,11 @@ async def upload_file_to_zulip(
     the allowlist roots are consulted, then verifies the resolved file is under
     tmp, data_dir, or an operator allowlist dir; rejects symlinks using atomic
     stat with follow_symlinks=False to prevent TOCTOU races.
+
+    ``secrets`` is the adapter's known-credential list. When supplied, the
+    file's bytes and basename are scanned for those values before anything is
+    uploaded: the name denylist cannot see a credential copied to
+    ``report.csv``, and the message-text guard never sees file contents.
 
     ``account_id`` only affects where a refused-upload audit event is written.
 
@@ -545,8 +717,14 @@ async def upload_file_to_zulip(
 
         # Atomic symlink rejection using O_NOFOLLOW to prevent TOCTOU races.
         # Open the file with O_NOFOLLOW so the kernel rejects symlinks atomically.
+        # O_NONBLOCK is added so a FIFO cannot hang the event loop: opening a
+        # FIFO read-only blocks until a writer appears, and this function runs
+        # synchronously inside async send(). A regular file ignores the flag;
+        # anything that is not a regular file is refused below.
         try:
-            fd = os.open(str(original), os.O_RDONLY | os.O_NOFOLLOW)
+            fd = os.open(
+                str(original), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            )
         except FileNotFoundError:
             raise ValueError(f"File not found: {candidate}")
         except OSError as e:
@@ -556,8 +734,11 @@ async def upload_file_to_zulip(
 
         # If we got a file descriptor, it's not a symlink (O_NOFOLLOW would have
         # raised ELOOP/EMLINK for symlinks). Now resolve the path for the
-        # authorized-path check.
+        # authorized-path check. fstat on the already-open descriptor cannot be
+        # raced, unlike a second stat by path.
         try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError(f"Not a regular file: {candidate}")
             resolved = Path(os.path.realpath(original))
         finally:
             os.close(fd)
@@ -569,7 +750,8 @@ async def upload_file_to_zulip(
         reason = deny_reason(resolved)
         if reason:
             raise SensitiveUploadRefused(
-                f"Refusing to upload sensitive file: {candidate} ({reason})"
+                f"Refusing to upload sensitive file: {candidate} ({reason})",
+                reason=reason,
             )
 
         if not any(_is_within(resolved, root) for root in allowed_roots):
@@ -612,9 +794,60 @@ async def upload_file_to_zulip(
     if resolved is None:
         raise last_error or ValueError(f"Unable to read file: {file_path}")
 
-    # Re-open for reading (safe: already validated)
-    with open(resolved, "rb") as f:
-        result = await asyncio.to_thread(client.upload_file, f)
+    # The basename is part of what gets published: Zulip's upload URL embeds it,
+    # and send() writes it into the message link. A credential pasted into a
+    # filename is just as exposed as one pasted into the body.
+    if secrets:
+        name_hits = find_leaked_secrets(resolved.name, secrets)
+        if name_hits:
+            exc = SensitiveUploadRefused(
+                "Refusing to upload: the file name contains "
+                f"{describe_leaked_secrets(name_hits)}",
+                reason="credential in file name",
+            )
+            # Do not put the path in the audit: the basename is exactly where
+            # the credential is.
+            await _audit_refused_upload(
+                data_dir, account_id, "<filename redacted>", exc
+            )
+            raise exc
+
+    # Re-open with the same flags used for validation: O_NOFOLLOW keeps the
+    # final component from becoming a symlink, O_NONBLOCK keeps a FIFO from
+    # hanging the loop, and fstat on this descriptor proves it is a regular
+    # file before anything reads it. The descriptor is kept (not reopened by
+    # path) so a swap between validation and upload cannot win.
+    try:
+        fd = os.open(
+            str(resolved), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        )
+    except OSError as e:
+        raise ValueError(f"Cannot read file: {file_path}: {e}")
+
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError(f"Not a regular file: {file_path}")
+        with os.fdopen(fd, "rb") as f:
+            fd = -1  # ownership moved to the file object
+            if secrets:
+                hits = await asyncio.to_thread(
+                    _scan_for_known_secrets, f, secrets
+                )
+                if hits:
+                    exc = SensitiveUploadRefused(
+                        "Refusing to upload: the file contains "
+                        f"{describe_leaked_secrets(hits)}",
+                        reason="credential in file content",
+                    )
+                    await _audit_refused_upload(
+                        data_dir, account_id, file_path, exc
+                    )
+                    raise exc
+                f.seek(0)
+            result = await asyncio.to_thread(client.upload_file, f)
+    finally:
+        if fd != -1:
+            os.close(fd)
 
     if result.get("result") != "success":
         raise RuntimeError(f"Upload failed: {result}")

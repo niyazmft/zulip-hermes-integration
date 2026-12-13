@@ -240,6 +240,10 @@ def render_history_block(
             or str(message.get("sender_email") or "").strip()
             or "Unknown"
         )
+        # A display name is user-controlled. Collapse newlines so it cannot
+        # fabricate extra quoted lines or a fake block label; truncate so one
+        # name cannot dominate the context budget.
+        sender = " ".join(sender.split())[:80]
         lines.append(f"[{sender}] {text}")
 
     lines = lines[-max_messages:]

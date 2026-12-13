@@ -6,6 +6,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+- **Inbound upload links are path-validated.** A crafted `/user_uploads/...` link with
+  `..` segments could make `requests` normalise the path onto another same-origin
+  Zulip endpoint and send the bot's authenticated `GET` there, with the response then
+  handed to the agent as an attachment. Dot segments (raw or percent-encoded),
+  backslashes, NULs, queries and fragments are now refused before the request
+  (`zulip/media.py::fetch_upload`, `_is_plain_upload_path`).
+- **Uploaded file contents are secret-scanned.** The name denylist could not see a
+  credential copied to `report.csv`, so a file containing a known credential was
+  uploaded. The already-open file is now scanned in bounded chunks (with overlap) and
+  its basename checked; a hit is refused and audited with a rule token, never the
+  value. SECURITY.md's documented non-guarantees are updated to match.
+- **Exec-approval prompts and activity-trace posts/edits are redacted for known
+  credentials** (`zulip/approvals.py`, `zulip/tracing.py`), closing the direct-SDK
+  paths that bypassed `send()`; the upload basename is checked by the same scan.
+- **DM policy now runs before plugin commands**, so a blocked DM cannot use
+  `/pick-model`, `/streams`, `/user`, `/pin` or `/unpin`.
+- **Group-policy-blocked senders no longer enter quoted context** (observed buffer and
+  harvested history), and display names/topic labels are flattened before quoting.
+- **Upload handling refuses non-regular files and does not block on a FIFO**; inbound
+  attachment fetching is capped per message and in total bytes.
+- **Audit rotation keeps the name it prunes**, so rotated files no longer accumulate
+  forever; same-second rotations no longer overwrite each other.
+- **Hardening:** state-file denylist entries, refused-upload audit reason tokens, picker
+  initiator fallback across DM session rotation, Markdown-safe command arguments,
+  profile-aware approval-authority fallback, user-lookup operand validation, and
+  `BotWorkspace` containment via `Path.relative_to`.
+
 ## [1.16.0] - 2026-12-13
 
 This release finishes the decomposition of `zulip/adapter.py`, gives the config wizard the

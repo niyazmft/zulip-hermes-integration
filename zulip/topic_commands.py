@@ -28,6 +28,18 @@ logger = logging.getLogger(__name__)
 GATEWAY_SESSION_ID_RE = re.compile(r"^\d{8}_\d{6}_[0-9a-f]+$")
 
 
+def _safe_label(value: Any) -> str:
+    """Flatten a user-controlled topic label for a bot-authored reply.
+
+    Topic names are user-supplied and can contain newlines, backticks and
+    quotes. Interpolated raw, they can close the surrounding quote/emphasis and
+    make the bot post arbitrary Markdown, including mentions.
+    """
+    return " ".join(
+        str(value or "").replace("`", "'").replace('"', "'").split()
+    )
+
+
 def route_entries(adapter: Any) -> dict:
     """Live gateway routing entries keyed by ``session_key`` (public
     ``SessionStore.list_sessions()``; empty on any failure)."""
@@ -158,11 +170,11 @@ def topic_sessions_command_reply(adapter: Any, stream_id: int, topic: str) -> st
             number += 1
             lines.append(
                 f"{number}) **(current)**"
-                f' — started in "{current_origin}"'
+                f' — started in "{_safe_label(current_origin)}"'
             )
         for _member_id, member_origin in members:
             number += 1
-            lines.append(f'{number}) — started in "{member_origin}"')
+            lines.append(f'{number}) — started in "{_safe_label(member_origin)}"')
         body = [f"📋 Sessions in this topic: {number}"]
         if lines:
             body += ["", *lines]
@@ -200,7 +212,7 @@ def topic_sessions_command_reply(adapter: Any, stream_id: int, topic: str) -> st
                 or origin
             )
             lines.append(
-                f'{number}) `{sid}`{marker} — started in "{label}"'
+                f'{number}) `{sid}`{marker} — started in "{_safe_label(label)}"'
             )
     body = [f"📋 Sessions in this topic: {number}"]
     if lines:
@@ -362,5 +374,5 @@ def continue_to_gateway_session(
     )
     return (
         f"🔗 This topic now talks in session `{session_id}`"
-        f', started in **{label}**.'
+        f", started in **{_safe_label(label)}**."
     )

@@ -394,15 +394,19 @@ async def standalone_send(
 
     # Outbound secret guard (Issue #136). The out-of-process path needs this
     # just as much as send(): cron-injected text can carry a credential too.
-    if block_secret_leaks_enabled():
-        leaked = find_leaked_secrets(
-            message,
-            collect_known_secrets(
-                getattr(pconfig, "extra", None),
-                extra=[("zulip.api_key", api_key)],
-                env=os.environ,
-            ),
+    # The same list feeds the upload scan below, so a credential copied into a
+    # file is caught as well as one typed into the message.
+    known = (
+        collect_known_secrets(
+            getattr(pconfig, "extra", None),
+            extra=[("zulip.api_key", api_key)],
+            env=os.environ,
         )
+        if block_secret_leaks_enabled()
+        else []
+    )
+    if known:
+        leaked = find_leaked_secrets(message, known)
         if leaked:
             summary = describe_leaked_secrets(leaked)
             logger.error(
@@ -453,14 +457,18 @@ async def standalone_send(
             try:
                 uploaded_urls.append(
                     await media.upload_file_to_zulip(
-                        client, file_path, data_dir, account_id=email
+                        client,
+                        file_path,
+                        data_dir,
+                        account_id=email,
+                        secrets=known or None,
                     )
                 )
             except Exception as e:
                 logger.error(
                     "zulip standalone upload failed [file=%s]: %s",
                     mask_pii(file_path),
-                    e,
+                    media.upload_error_summary(e),
                 )
     if uploaded_urls:
         file_links = "\n".join(f"[{Path(u).name}]({u})" for u in uploaded_urls)
