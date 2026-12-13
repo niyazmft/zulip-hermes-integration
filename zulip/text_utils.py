@@ -80,7 +80,6 @@ def chunk_text(text: str, limit: int = 4000, mode: str = "length") -> list[str]:
         return [text] if text else []
 
     chunks: list[str] = []
-    remaining = text
 
     if mode == "newline":
         lines = text.split("\n")

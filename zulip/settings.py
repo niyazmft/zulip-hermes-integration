@@ -205,6 +205,15 @@ def resolve_stream_overrides() -> dict[str, dict[str, Any]]:
     logged and ignored rather than raised.
     """
     raw = runtime_scope.get_setting("ZULIP_STREAM_OVERRIDES", "").strip()
+
+    # Defined before the first use: the size guard below returns through this
+    # helper, and a nested function defined after that branch raised
+    # UnboundLocalError exactly when the guard was needed.
+    def _remember(value: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        global _stream_overrides_cache
+        _stream_overrides_cache = (raw, value)
+        return value
+
     if len(raw.encode("utf-8")) > _MAX_JSON_OVERRIDES_BYTES:
         logger.warning(
             "ZULIP_STREAM_OVERRIDES exceeds max size (%d > %d bytes); ignoring overrides",
@@ -215,11 +224,6 @@ def resolve_stream_overrides() -> dict[str, dict[str, Any]]:
     cached_raw, cached = _stream_overrides_cache
     if raw == cached_raw:
         return cached
-
-    def _remember(value: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-        global _stream_overrides_cache
-        _stream_overrides_cache = (raw, value)
-        return value
 
     if not raw:
         return _remember({})

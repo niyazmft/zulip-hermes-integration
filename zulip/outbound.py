@@ -134,7 +134,17 @@ def safe_delete_temp_file(file_path: str) -> None:
         p = Path(file_path).resolve()
         tmp = Path(tempfile.gettempdir()).resolve()
         ws = tmp / "hermes_bot_workspace"
-        if not (str(p).startswith(str(tmp)) or str(p).startswith(str(ws))):
+
+        def _within(root: Path) -> bool:
+            try:
+                p.relative_to(root)
+                return True
+            except ValueError:
+                return False
+
+        # True containment, not a string prefix: "/tmp_evil" starts with
+        # "/tmp" but is a different directory.
+        if not (_within(tmp) or _within(ws)):
             return
         # Atomic stat + unlink to prevent TOCTOU symlink race
         st = p.stat(follow_symlinks=False)

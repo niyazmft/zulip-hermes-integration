@@ -30,6 +30,11 @@ logger = logging.getLogger(__name__)
 DEFAULT_TTL_SECONDS = 24 * 60 * 60  # 1 day
 DEFAULT_MAX_SIZE = 1000
 
+#: Persist at most once per user per window unless the name actually changed.
+#: The event payload carries a display name on every message, so saving on
+#: every ``put`` meant a JSON rewrite on the event loop per message.
+SAVE_REFRESH_SECONDS = 5 * 60
+
 
 class DisplayNameCache:
     """``user_id → display_name`` with TTL, bounded size, and disk persistence."""
@@ -140,9 +145,13 @@ class DisplayNameCache:
             return
         now = time.time() if now is None else now
         with self._lock:
+            previous = self._entries.get(key)
+            changed = previous is None or previous[0] != str(name)
+            refresh_due = previous is None or (now - previous[1]) >= SAVE_REFRESH_SECONDS
             self._entries[key] = (str(name), now)
             self._prune_locked(now)
-        self.save()
+        if changed or refresh_due:
+            self.save()
 
     async def get_or_fetch(
         self,

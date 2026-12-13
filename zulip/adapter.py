@@ -9,6 +9,7 @@ import asyncio
 import logging
 import sys
 import weakref
+from collections import OrderedDict as _OrderedDict
 from pathlib import Path
 from typing import Optional, Any
 
@@ -415,6 +416,11 @@ class ZulipAdapter(BasePlatformAdapter):
         # would paste into the room.
         self._platform_extra = extra
         self._known_secrets_cache: Optional[list[KnownSecret]] = None
+        # Strong references to fire-and-forget tasks. ``asyncio`` keeps only a
+        # weak reference, so a task whose result is discarded can be collected
+        # mid-run; this set (and the done-callback that removes it) prevents
+        # that for recovery and delete-event work.
+        self._background_tasks: set[asyncio.Task] = set()
         # Populated on connect. Zulip renders mentions from the display name,
         # not the email local-part, so mention matching needs it.
         self.bot_full_name = ""
@@ -466,14 +472,17 @@ class ZulipAdapter(BasePlatformAdapter):
         # ``RoutingState``) and built below once ``_data_dir`` is known.
         # ``_last_topic_cache`` is context-mitigation state, not identity: it
         # stays here.
-        self._last_topic_cache: dict[str, str] = {}      # stream_id → previous topic
-        self._message_counts: dict[str, int] = {}        # chat_id → message count
-        self._last_message_time: dict[str, float] = {}   # chat_id → last message epoch
+        # Bounded LRU maps: a rotated DM session or a new group DM adds a key,
+        # and nothing else ever removed them. ``inbound._track`` evicts the
+        # oldest once the cap is reached.
+        self._last_topic_cache: _OrderedDict[str, str] = _OrderedDict()
+        self._message_counts: _OrderedDict[str, int] = _OrderedDict()
+        self._last_message_time: _OrderedDict[str, float] = _OrderedDict()
         # DM session rotation: prevents context bloat in long conversations
         self._dm_session_turn_limit = int(
             runtime_scope.get_setting("ZULIP_DM_SESSION_TURN_LIMIT", "20").strip()
         )
-        self._dm_base_message_counts: dict[str, int] = {}  # base_session_key → turn count
+        self._dm_base_message_counts: _OrderedDict[str, int] = _OrderedDict()
 
         # Block streaming config (Issue #49 — requires gateway-level streaming support)
         self._block_streaming = (
@@ -759,7 +768,7 @@ class ZulipAdapter(BasePlatformAdapter):
         try:
             mid = int(str(message_id).strip())
         except (ValueError, TypeError):
-            raise ValueError(f"Invalid message_id: {message_id}")
+            raise ValueError(f"Invalid message_id: {message_id}") from None
         if mid <= 0:
             raise ValueError(f"message_id must be positive: {message_id}")
         if mid > 2**63 - 1:
@@ -1414,6 +1423,13 @@ class ZulipAdapter(BasePlatformAdapter):
             mask_pii(topic),
         )
 
+    def _spawn_background(self, coro: Any) -> asyncio.Task:
+        """Start a fire-and-forget task and keep a strong reference to it."""
+        task = asyncio.create_task(coro)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+        return task
+
     async def handle_message(self, event: MessageEvent) -> None:
         stamp = getattr(event, "_zulip_meta", None) or {}
         if self._topic_lock is None or "locked_topic_addressed" not in stamp:
@@ -1421,9 +1437,7 @@ class ZulipAdapter(BasePlatformAdapter):
 
         # Return promptly, like the host does. The existing per-session queue
         # can call this from the previous owner's completion hook.
-        task = asyncio.create_task(self._run_coordinated_turn(event, stamp))
-        self._background_tasks.add(task)
-        task.add_done_callback(self._background_tasks.discard)
+        self._spawn_background(self._run_coordinated_turn(event, stamp))
 
     async def _run_coordinated_turn(self, event: MessageEvent, stamp: dict) -> None:
         session_key = self._session_key_for_event(event)

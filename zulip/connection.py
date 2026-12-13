@@ -299,7 +299,7 @@ class ZulipConnection:
         # Warn about reaction-trigger blind spots: Zulip only delivers
         # ``reaction`` events for streams the bot is subscribed to. (#164)
         await adapter._check_reaction_trigger_subscriptions()
-        asyncio.create_task(
+        adapter._spawn_background(
             recover_interrupted_messages(
                 client=adapter.client,
                 bot_email=adapter.email,
@@ -523,7 +523,7 @@ class ZulipConnection:
                         # verified against the channel's topic list before
                         # anything is freed. Spawned like message handling
                         # (one API call), rare.
-                        asyncio.create_task(
+                        adapter._spawn_background(
                             adapter._handle_message_delete_event(event)
                         )
                     elif event.get("type") == "reaction":
