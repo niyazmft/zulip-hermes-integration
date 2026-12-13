@@ -6,6 +6,56 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-13
+
+This release finishes the decomposition of `zulip/adapter.py`, gives the config wizard the
+one setting it could not change, and closes two isolation gaps: sticky-engagement settings
+no longer leak between multiplexed Hermes profiles, and bot turns in one topic now queue
+behind each other instead of interleaving. The adapter is 1,118 lines smaller, and every
+extracted concern keeps a thin delegate with a test that a stale call fails loudly.
+
+### Highlights
+- **The wizard can finally set the posture:** `zulip config --wizard` asks the profile question first, so an existing install switches to `ZULIP_PROFILE=recommended` (or back to the legacy defaults) without hand-editing `.env`, and entries the new posture supplies are pruned so the file stays a list of real deviations. ([#299](https://github.com/niyazmft/zulip-hermes-integration/pull/325))
+- **The adapter is a composition root again:** five I/O halves moved into focused modules, taking `zulip/adapter.py` from 3,315 to 2,197 lines, with 29 new ownership tests pinning that a stale call raises `AttributeError` rather than silently no-oping. ([#307](https://github.com/niyazmft/zulip-hermes-integration/issues/307), [#320](https://github.com/niyazmft/zulip-hermes-integration/pull/320), [#321](https://github.com/niyazmft/zulip-hermes-integration/pull/321), [#322](https://github.com/niyazmft/zulip-hermes-integration/pull/322), [#323](https://github.com/niyazmft/zulip-hermes-integration/pull/323), [#324](https://github.com/niyazmft/zulip-hermes-integration/pull/324))
+- **One bot, one turn per topic:** a second message in a topic now waits behind the running turn instead of being steered into it, so two people in a shared topic cannot redirect each other's work. ([#306](https://github.com/niyazmft/zulip-hermes-integration/pull/306))
+- **Engagement settings follow the active profile:** the five `ZULIP_ENGAGEMENT_*` settings resolve through the profile scope rather than the process environment, closing a leak between multiplexed profiles. ([#314](https://github.com/niyazmft/zulip-hermes-integration/pull/319))
+
+### Added
+- **The config wizard asks the posture.** It runs before the curated questions, accepts
+  `recommended` or `off` (which removes the marker), measures the rest of the run against
+  the chosen baseline, and prunes entries the new posture supplies verbatim. ([#299](https://github.com/niyazmft/zulip-hermes-integration/pull/325))
+- **Bot turns serialize per topic on one host.** A message arriving while its topic is
+  mid-run joins that topic's FIFO queue instead of steering the active turn. ([#306](https://github.com/niyazmft/zulip-hermes-integration/pull/306))
+
+### Fixed
+- **Sticky-engagement settings no longer read `os.getenv`.** Mode, scope, TTL, scan
+  interval and the expiry notice all resolve through `runtime_scope`, so two profiles served
+  by one gateway process no longer share one profile's values. ([#314](https://github.com/niyazmft/zulip-hermes-integration/pull/319))
+- **The manifest declares `zulip` as a `python_dependency`.** A fresh install is told about
+  the SDK it needs instead of failing at import time. ([#304](https://github.com/niyazmft/zulip-hermes-integration/pull/304))
+
+### Docs
+- **README and `docs/RECOMMENDED-PROFILE.md` document the wizard posture question**, the
+  pruning rule, and the fact that switching back to the legacy defaults is supported. The
+  *Locked design decisions* table names the wizard path now that it exists.
+
+### Internal
+- **Epic #307 is complete.** Picker I/O (`picker_io.py`), reaction-trigger I/O
+  (`reaction_io.py`), history fetch and owner seeding (`history_fetch.py`), engagement I/O
+  (`engagement_io.py`) and topic-session commands (`topic_commands.py`) each own their
+  behaviour and take the adapter as an opaque collaborator. ([#320](https://github.com/niyazmft/zulip-hermes-integration/pull/320), [#321](https://github.com/niyazmft/zulip-hermes-integration/pull/321), [#322](https://github.com/niyazmft/zulip-hermes-integration/pull/322), [#323](https://github.com/niyazmft/zulip-hermes-integration/pull/323), [#324](https://github.com/niyazmft/zulip-hermes-integration/pull/324))
+- **Dead code and hygiene cleanup.** Duplicate assignment, unused updater scaffolding,
+  unreachable markdown chunking/table helpers, an undefined annotation and two logger
+  idioms. ([#313](https://github.com/niyazmft/zulip-hermes-integration/pull/316))
+- **`can_dm` is a one-line view of `check_dm`.** The duplicated four-mode switch is gone, so
+  a new mode cannot silently diverge between the two paths. ([#315](https://github.com/niyazmft/zulip-hermes-integration/pull/318))
+- **Private vulnerability reporting is enabled** for the repository, matching what
+  `SECURITY.md` asks reporters to use. ([#317](https://github.com/niyazmft/zulip-hermes-integration/issues/317))
+
+### Contributors
+- [@niyazmft](https://github.com/niyazmft) — [#304](https://github.com/niyazmft/zulip-hermes-integration/pull/304), [#306](https://github.com/niyazmft/zulip-hermes-integration/pull/306), [#318](https://github.com/niyazmft/zulip-hermes-integration/pull/318), [#319](https://github.com/niyazmft/zulip-hermes-integration/pull/319), [#320](https://github.com/niyazmft/zulip-hermes-integration/pull/320), [#321](https://github.com/niyazmft/zulip-hermes-integration/pull/321), [#322](https://github.com/niyazmft/zulip-hermes-integration/pull/322), [#323](https://github.com/niyazmft/zulip-hermes-integration/pull/323), [#324](https://github.com/niyazmft/zulip-hermes-integration/pull/324), [#325](https://github.com/niyazmft/zulip-hermes-integration/pull/325)
+- [@jamesyshd19-cmyk](https://github.com/jamesyshd19-cmyk) — [#316](https://github.com/niyazmft/zulip-hermes-integration/pull/316)
+
 ## [1.15.2] - 2026-10-31
 
 A one-line release with a diagnostic purpose. A plugin command is answered before the
