@@ -1720,8 +1720,12 @@ class ZulipAdapter(BasePlatformAdapter):
     ) -> bool:
         return await picker_io.handle_picker_reply(self, content, sender_id, chat_id)
 
-    def note_picker_initiator(self, chat_id: str, sender_id: Any) -> None:
-        picker_io.note_picker_initiator(self, chat_id, sender_id)
+    def note_picker_initiator(
+        self, chat_id: str, sender_id: Any, session_key: str = ""
+    ) -> None:
+        picker_io.note_picker_initiator(
+            self, chat_id, sender_id, session_key=session_key
+        )
 
     async def handle_model_picker_reply(
         self,
