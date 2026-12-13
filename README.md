@@ -174,9 +174,14 @@ profile (or the built-in default) already supplies removes the entry instead of
 restating it, so the file stays a short list of where this install differs
 rather than a copy of the profile.
 
-That is also why the wizard never asks about the profile itself. It is the
-baseline those answers are measured against, so it is displayed but not offered —
-switching an existing install to it is one explicit edit to `.env`:
+The wizard asks the profile **first**, before any other question, because it is
+the baseline those answers are measured against. Answer `recommended` to switch
+an existing install on, or `off` to return it to the legacy defaults (which
+removes the marker). The rest of the run is then measured against what you
+chose, and entries the new posture supplies verbatim are pruned, so `.env` stays
+a list of real deviations either way.
+
+You can still make the switch with one explicit edit:
 
 ```bash
 # ~/.hermes/.env

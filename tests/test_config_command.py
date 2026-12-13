@@ -71,17 +71,25 @@ def test_the_curated_view_never_lists_the_profile_twice(recommended):
         assert names.count("ZULIP_PROFILE") == 1
 
 
-def test_the_wizard_does_not_ask_about_the_profile():
-    """The recorded decision, so undoing it takes a deliberate edit.
+def test_the_posture_is_a_separate_first_question(tmp_path):
+    """It is not a curated knob, but it is asked before all of them (#299).
 
-    ``baseline_value`` measures every other curated knob *against* the profile, so
-    it cannot also be a deviation from itself: answering one wizard question could
-    silently rewrite the meaning of every answer collected in the same run. Making
-    it settable needs a decision about what the wizard writes when you pick it
-    (#299).
+    It cannot be a member of ``CURATED_KNOBS``: it is the baseline those
+    questions are measured against, so it must be settled before their
+    current values and baselines are computed.
     """
     assert "ZULIP_PROFILE" not in CURATED_NAMES
     assert "ZULIP_PROFILE" in {name for name, _ in cli.declared_settings()}
+
+    seen = []
+
+    def prompter(knob, current, source):
+        seen.append(knob.name)
+        return None
+
+    cli.run_config_wizard(env_path=tmp_path / ".env", prompter=prompter)
+    assert seen[0] == "ZULIP_PROFILE"
+    assert seen[1:] == [knob.name for knob in cli.CURATED_KNOBS]
 
 
 def test_the_profile_is_reported_as_the_source(recommended):
@@ -300,6 +308,86 @@ def test_wizard_creates_the_file_when_a_deviation_appears(tmp_path, recommended)
     assert "ZULIP_ACTIVITY_TRACE=false" in env.read_text(encoding="utf-8")
 
 
+def _profile_first(answers: dict[str, str]):
+    """A prompter answering the posture, then the named knobs, then Enter."""
+
+    def prompter(knob, current, source):
+        return answers.get(knob.name)
+
+    return prompter
+
+
+def test_wizard_switches_to_recommended_and_prunes_what_it_supplies(tmp_path):
+    """Choosing the posture writes the marker and drops now-redundant entries."""
+    env = tmp_path / ".env"
+    _write(
+        env,
+        "# kept\nZULIP_API_KEY=keepme\n"
+        "ZULIP_HISTORY_MODE=on-demand\n"  # deviates under legacy, supplied by recommended
+        "ZULIP_CHATMODE=onchar\n",  # a real deviation under either posture
+    )
+
+    changes = cli.run_config_wizard(
+        env_path=env, prompter=_profile_first({"ZULIP_PROFILE": "recommended"})
+    )
+
+    assert changes == [
+        "ZULIP_PROFILE=recommended",
+        "ZULIP_HISTORY_MODE -> supplied by the new posture (removed)",
+    ]
+    text = env.read_text(encoding="utf-8")
+    assert "ZULIP_PROFILE=recommended" in text
+    assert "ZULIP_HISTORY_MODE" not in text
+    assert "ZULIP_CHATMODE=onchar" in text
+    assert "ZULIP_API_KEY=keepme" in text
+
+
+def test_wizard_can_switch_back_to_legacy(tmp_path, recommended):
+    """``off`` removes the marker instead of writing a value the resolver ignores.
+
+    An entry that pinned a value against the old preset (here ``false`` against
+    recommended's ``true``) becomes redundant at the legacy default and is
+    pruned; an entry that is a real deviation after the switch would stay.
+    """
+    env = tmp_path / ".env"
+    _write(
+        env,
+        "ZULIP_PROFILE=recommended\nZULIP_ACTIVITY_TRACE=false\n",
+    )
+
+    changes = cli.run_config_wizard(
+        env_path=env, prompter=_profile_first({"ZULIP_PROFILE": "off"})
+    )
+
+    assert changes == [
+        "ZULIP_PROFILE -> legacy defaults (removed)",
+        "ZULIP_ACTIVITY_TRACE -> supplied by the new posture (removed)",
+    ]
+    text = env.read_text(encoding="utf-8")
+    assert "ZULIP_PROFILE" not in text
+    assert "ZULIP_ACTIVITY_TRACE" not in text
+
+
+def test_answers_after_a_posture_change_use_the_new_baseline(tmp_path):
+    """Answering with the newly chosen posture's value writes nothing.
+
+    Under the legacy baseline ``oncall`` is a deviation; under the posture just
+    chosen it is exactly what the preset supplies. Measuring against the old
+    baseline would copy the profile into ``.env``.
+    """
+    env = tmp_path / ".env"
+    changes = cli.run_config_wizard(
+        env_path=env,
+        prompter=_profile_first(
+            {"ZULIP_PROFILE": "recommended", "ZULIP_CHATMODE": "oncall"}
+        ),
+    )
+
+    assert changes == ["ZULIP_PROFILE=recommended"]
+    text = env.read_text(encoding="utf-8")
+    assert "ZULIP_CHATMODE" not in text
+
+
 def test_wizard_writes_owner_only(tmp_path, recommended):
     env = tmp_path / ".env"
     cli.run_config_wizard(
@@ -353,10 +441,12 @@ def test_main_wizard_reports_the_edit(capsys, tmp_path, recommended):
     env = tmp_path / ".env"
     import builtins
 
-    # Answers are consumed in CURATED_KNOBS order, and ZULIP_CHATMODE is first,
-    # so pad up to the knob under test and keep the rest.
+    # Answers are consumed as: the posture, then CURATED_KNOBS order. Keep the
+    # rest with Enter and answer only the knob under test.
     index = [k.name for k in cli.CURATED_KNOBS].index("ZULIP_HISTORY_MODE")
-    answers = iter([""] * index + ["always"] + [""] * (len(cli.CURATED_KNOBS) - index))
+    answers = iter(
+        [""] + [""] * index + ["always"] + [""] * (len(cli.CURATED_KNOBS) - index)
+    )
     original = builtins.input
     builtins.input = lambda *a, **k: next(answers)
     try:
