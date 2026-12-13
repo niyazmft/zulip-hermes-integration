@@ -53,7 +53,8 @@ extracted concern keeps a thin delegate with a test that a stale call fails loud
   `SECURITY.md` asks reporters to use. ([#317](https://github.com/niyazmft/zulip-hermes-integration/issues/317))
 
 ### Contributors
-- [@niyazmft](https://github.com/niyazmft) — [#304](https://github.com/niyazmft/zulip-hermes-integration/pull/304), [#306](https://github.com/niyazmft/zulip-hermes-integration/pull/306), [#318](https://github.com/niyazmft/zulip-hermes-integration/pull/318), [#319](https://github.com/niyazmft/zulip-hermes-integration/pull/319), [#320](https://github.com/niyazmft/zulip-hermes-integration/pull/320), [#321](https://github.com/niyazmft/zulip-hermes-integration/pull/321), [#322](https://github.com/niyazmft/zulip-hermes-integration/pull/322), [#323](https://github.com/niyazmft/zulip-hermes-integration/pull/323), [#324](https://github.com/niyazmft/zulip-hermes-integration/pull/324), [#325](https://github.com/niyazmft/zulip-hermes-integration/pull/325)
+- [@niyazmft](https://github.com/niyazmft) — [#304](https://github.com/niyazmft/zulip-hermes-integration/pull/304), [#318](https://github.com/niyazmft/zulip-hermes-integration/pull/318), [#319](https://github.com/niyazmft/zulip-hermes-integration/pull/319), [#320](https://github.com/niyazmft/zulip-hermes-integration/pull/320), [#321](https://github.com/niyazmft/zulip-hermes-integration/pull/321), [#322](https://github.com/niyazmft/zulip-hermes-integration/pull/322), [#323](https://github.com/niyazmft/zulip-hermes-integration/pull/323), [#324](https://github.com/niyazmft/zulip-hermes-integration/pull/324), [#325](https://github.com/niyazmft/zulip-hermes-integration/pull/325)
+- [@henss](https://github.com/henss) — [#306](https://github.com/niyazmft/zulip-hermes-integration/pull/306)
 - [@jamesyshd19-cmyk](https://github.com/jamesyshd19-cmyk) — [#316](https://github.com/niyazmft/zulip-hermes-integration/pull/316)
 
 ## [1.15.2] - 2026-10-31
