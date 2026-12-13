@@ -47,6 +47,17 @@ def is_approval_decision(content: str) -> bool:
         return False
     return bool(_APPROVAL_DECISION_RE.match(text))
 
+def _safe_inline(value: str) -> str:
+    """Flatten one user-supplied argument for a bot-authored Markdown reply.
+
+    These replies run in a single-backtick code span. A newline closes the
+    span, so everything after it renders as trusted bot Markdown (links,
+    mentions, quote-block spoofing). Backticks are replaced too, and all
+    whitespace is collapsed. Normal arguments are unchanged.
+    """
+    return " ".join(str(value or "").replace("`", "'").split())
+
+
 CommandHandler = Callable[[str, str, str, str], str]
 
 _COMMANDS: dict[str, CommandHandler] = {}
@@ -239,7 +250,7 @@ def _cmd_user(
         return "Usage: `/user <email_or_id>`"
     return (
         "User information is available through the AI agent.\n"
-        f"Ask the bot about user `{args.strip()}`."
+        f"Ask the bot about user `{_safe_inline(args)}`."
     )
 
 
@@ -255,7 +266,7 @@ def _cmd_pin(
         return "Usage: `/pin <message_id>`"
     return (
         "Message pinning is available through the AI agent.\n"
-        f"Ask the bot to pin message `{args.strip()}`."
+        f"Ask the bot to pin message `{_safe_inline(args)}`."
     )
 
 
@@ -271,5 +282,5 @@ def _cmd_unpin(
         return "Usage: `/unpin <message_id>`"
     return (
         "Message unpinning is available through the AI agent.\n"
-        f"Ask the bot to unpin message `{args.strip()}`."
+        f"Ask the bot to unpin message `{_safe_inline(args)}`."
     )

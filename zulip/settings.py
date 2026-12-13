@@ -458,6 +458,23 @@ def resolve_approval_authority() -> str:
     mode = raw.strip().lower()
     if mode in _APPROVAL_AUTHORITY_VALUES:
         return mode
+
+    # An explicit typo must not silently open approvals that the operator's
+    # profile closed. Outside a profile, keep the migration-safe ``anyone``
+    # fallback; inside one, fall back to what the profile chose (``owner``).
+    preset = (
+        runtime_scope.preset_for_profile(runtime_scope.active_profile()) or {}
+    )
+    profile_value = str(preset.get("ZULIP_APPROVAL_AUTHORITY", "")).strip().lower()
+    if profile_value in _APPROVAL_AUTHORITY_VALUES:
+        logger.warning(
+            "ZULIP_APPROVAL_AUTHORITY=%r is not one of %s; using the profile's %s",
+            raw,
+            sorted(_APPROVAL_AUTHORITY_VALUES),
+            profile_value,
+        )
+        return profile_value
+
     logger.warning(
         "ZULIP_APPROVAL_AUTHORITY=%r is not one of %s; using %s",
         raw,

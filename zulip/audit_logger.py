@@ -77,19 +77,30 @@ class AuditLogger:
         except FileNotFoundError:
             return
 
+        # Append to the full name: ``Path.with_suffix`` would replace only the
+        # final ".log" and produce ``account.audit.audit.log.<ts>``, which the
+        # prune prefix below (`account.audit.log.`) never matches -- so every
+        # rotation added a file that was never pruned. A microseconds suffix
+        # also keeps two rotations in the same second from overwriting one
+        # another (the rename is atomic replace on POSIX).
         timestamp = time.strftime("%Y%m%d-%H%M%S")
-        rotated_path = self._log_path.with_suffix(f".audit.log.{timestamp}")
+        unique = f"{time.time_ns() % 1_000_000:06d}"
+        rotated_path = self._log_path.with_name(
+            f"{self._log_path.name}.{timestamp}-{unique}"
+        )
 
         try:
             self._log_path.rename(rotated_path)
         except OSError:
             return
 
-        # Prune old rotated files
+        # Prune old rotated files. Match the full rotated prefix, not just the
+        # live name: ``account.audit.log.`` is what every rotation produces.
+        prefix = self._log_path.name + "."
         try:
             files = sorted(
                 f for f in self._log_dir.iterdir()
-                if f.name.startswith(self._log_path.name) and f != self._log_path
+                if f.name.startswith(prefix) and f != self._log_path
             )
             for old_file in files[:-MAX_ROTATED_FILES]:
                 old_file.unlink(missing_ok=True)

@@ -204,8 +204,14 @@ def build_reaction_trigger_message(
     let the message handler skip the "did a human address the bot?" gate while
     keeping the policy ones.
     """
-    where = f"#{stream_name} / {topic}" if topic else f"#{stream_name}"
-    who = user_name or user_email or matched.user_id
+    # These three values are user-controlled (display name, stream and topic
+    # labels). Collapse their whitespace so one cannot fabricate a new line or
+    # a fake ``Instruction:`` inside the synthetic turn. The real values are
+    # still used for routing below -- only the quoted text is flattened.
+    who = " ".join(str(user_name or user_email or matched.user_id).split())[:80]
+    where_stream = " ".join(str(stream_name or "").split())[:80]
+    where_topic = " ".join(str(topic or "").split())[:120]
+    where = f"#{where_stream} / {where_topic}" if topic else f"#{where_stream}"
     content = (
         f"[Zulip reaction] {who} reacted with :{matched.emoji}: to your message "
         f"in {where}.\nInstruction: {matched.instruction}"

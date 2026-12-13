@@ -75,15 +75,16 @@ def test_documented_unemitted_helpers_have_no_call_site():
     )
 
 
-def test_redact_secrets_documented_as_not_wired():
-    """SECURITY.md flags redact_secrets() as defined but not wired in.
+def test_redact_secrets_documented_as_wired():
+    """SECURITY.md now promises known-value redaction on the trace path.
 
-    If the trace path starts using it, the non-guarantee must be revisited.
+    The promise is code-checkable: the trace must call the redactor, and the
+    doc must describe it as live rather than as an unwired helper.
     """
-    for path in ZULIP_DIR.glob("*.py"):
-        if path.name == "secret_guard.py":
-            continue
-        assert "redact_secrets" not in path.read_text(encoding="utf-8"), (
-            f"redact_secrets is now referenced by {path.name}; update SECURITY.md's "
-            "activity-trace non-guarantee"
-        )
+    tracing = (ZULIP_DIR / "tracing.py").read_text(encoding="utf-8")
+    assert "redact_trace_content" in tracing
+    assert "redact_secrets" in tracing
+
+    text = _read_security_md()
+    assert "not currently called" not in text
+    assert "redact_trace_content" in text

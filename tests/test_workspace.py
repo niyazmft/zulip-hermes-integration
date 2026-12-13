@@ -66,6 +66,15 @@ class TestBotWorkspace:
         assert deleted == 2
         assert ws.list_files() == []
 
+    def test_prefix_sibling_is_not_contained(self, tmp_path):
+        """`/tmp/ws_evil` shares `/tmp/ws` as a string prefix, not as a parent."""
+        root = tmp_path / "ws"
+        root.mkdir()
+        ws = BotWorkspace(root=str(root))
+
+        with pytest.raises(ValueError, match="Path traversal"):
+            ws.save_text(f"../{root.name}_evil/x.txt", "x")
+
     def test_default_root_under_tmp(self):
         ws = BotWorkspace()
         tmp_resolved = Path(tempfile.gettempdir()).resolve()

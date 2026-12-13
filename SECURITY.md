@@ -199,9 +199,15 @@ names only **where** the value came from (`sources`, e.g. `env.ZULIP_API_KEY`) a
 **never the value** (`zulip/secret_guard.py::describe_leaked_secrets`). The guard
 is enabled unless `ZULIP_BLOCK_SECRET_LEAKS` is set to a falsey value.
 
-`zulip/secret_guard.py::redact_secrets` exists as a defence-in-depth alternative
-for writes that bypass `send()`, and is unit-tested, but it is **not currently
-called by the activity-trace edit path** — see
+`zulip/secret_guard.py::redact_secrets` is the defence-in-depth companion for
+writes that bypass `send()`. It is wired into every activity-trace post and
+edit (`zulip/tracing.py::redact_trace_content`), replacing a **known** value
+with `[redacted]` rather than dropping the status line. The exec-approval
+prompt text is redacted the same way (`zulip/approvals.py`). File uploads are
+covered by a content scan at the upload choke point
+(`zulip/media.py::_scan_for_known_secrets`), because a credential copied into
+`report.csv` is invisible to the message-text guard. Unknown, short or
+transformed values remain outside this guarantee — see
 [Explicit Non-Guarantees](#explicit-non-guarantees).
 
 ### What appears in logs vs the audit log
@@ -243,7 +249,9 @@ file to a Zulip message. It applies, in order:
    - a basename containing `credential`, `api_key`, `apikey`, `api-key`,
      `secret`, `token`, `passwd` or `password`;
    - a basename matching `*.env`/`.env*`, `*.audit.log*`,
-     `zulip_allowlist.json`, or `zulip_(dedupe|queue)_*.json`.
+     `zulip_allowlist.json`, `zulip_(dedupe|queue)_*.json`,
+     `zulip_conversations_*.db`, `zulip_traces_*.json`, or
+     `zulip_display_names.json`.
 
    A refusal raises `SensitiveUploadRefused` and is recorded as a
    `media_upload_blocked` audit event (`zulip/media.py::_audit_refused_upload`).
@@ -253,9 +261,11 @@ file to a Zulip message. It applies, in order:
    allow dir cannot authorise a credential file.
 
 2. **Atomic symlink rejection.** The file is opened with
-   `os.O_RDONLY | os.O_NOFOLLOW`, so a symlink is refused by the kernel in the
-   same syscall that opens it — no `lstat`-then-`open` TOCTOU window
-   (`zulip/media.py::upload_file_to_zulip`, `_resolve_candidate`).
+   `os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK`, so a symlink is refused by
+   the kernel in the same syscall that opens it — no `lstat`-then-`open` TOCTOU
+   window — and a FIFO or device file cannot block the event loop. `fstat` on
+   that descriptor requires a regular file (`zulip/media.py::upload_file_to_zulip`,
+   `_resolve_candidate`).
 
 3. **Root containment.** The realpath must be a true descendant of an allowed
    root. Containment uses `Path.relative_to`, not string-prefix matching, so
@@ -266,7 +276,16 @@ file to a Zulip message. It applies, in order:
    - the bot workspace, `<tmp>/hermes_bot_workspace`,
    - every dir in `HERMES_MEDIA_ALLOW_DIRS`.
 
-4. **Local paths only.** Values in `media_files` that look like `http(s)://`
+4. **Content scan for known credentials.** The already-open file is read in
+   bounded chunks (with overlap, so a value split across a chunk boundary is
+   still found) and checked against the adapter's known-secret list; the
+   basename is checked too. A hit raises `SensitiveUploadRefused` and audits
+   `media_upload_blocked` with a rule token, never the value or path
+   (`zulip/media.py::_scan_for_known_secrets`). This is what closes the
+   name-based bypass: a credential copied to `report.csv` is invisible to
+   `deny_reason`.
+
+5. **Local paths only.** Values in `media_files` that look like `http(s)://`
    URLs are rejected before upload (`zulip/adapter.py::ZulipAdapter.send`,
    `_standalone_send`).
 
@@ -326,14 +345,22 @@ reduction in transport safety, not a no-op.
 internal hosts and `localhost`; it is unit-tested
 (`tests/test_probe.py`, `tests/test_secure_transport.py`).
 
-**Precision.** `_validate_media_url` and the inbound download helper
-`zulip/media.py::download_upload` (which additionally pins the request to the
-configured Zulip origin and a `/user_uploads/` path) are **not currently called
-by the adapter's inbound message path**. Today inbound Zulip uploads are not
-fetched; message HTML is reduced to text
-(`zulip/adapter.py::_handle_message` → `strip_html_to_text`) and handed to the
-agent. Treat this filtering as protecting future/other callers, **not** as a live
-inbound control. The same hostname-matching limitation as above applies.
+**Live path.** Inbound uploads *are* fetched (`zulip/media.py::collect_inbound_media`
+→ `fetch_upload`, called from `zulip/inbound.py`). The live path is stricter
+than hostname matching alone:
+
+- the request must match the configured Zulip site's scheme **and** netloc;
+- redirects are refused, not followed, so the origin check cannot be defeated
+  one hop later;
+- the path must be a plain `/user_uploads/...` path — dot segments (raw or
+  percent-decoded), backslashes, NULs, queries and fragments are refused before
+  `requests` normalises them (`zulip/media.py::_is_plain_upload_path`);
+- per-file, per-message-count and total-byte caps bound the work.
+
+`zulip/probe.py::_validate_media_url` remains a helper for other callers and is
+not the live inbound control; the same hostname/string-matching limitation
+applies to it. The legacy `zulip/media.py::download_upload` now shares the same
+origin/path/redirect checks but has no callers.
 
 ---
 
@@ -400,10 +427,13 @@ These are the limits a reader must not assume away:
    a short secret, or a transformed encoding (base64, reversed, split across
    messages) is not caught. Disabling `ZULIP_BLOCK_SECRET_LEAKS` removes even
    that.
-3. **The activity trace is not secret-scanned.** Trace status messages (including
-   agent-authored `zulip_progress` notes) are posted/edited through the SDK, not
-   through `send()`. `redact_secrets()` exists for this case but is not wired in
-   yet.
+3. **Trace redaction covers known values only.** Trace status messages
+   (including agent-authored `zulip_progress` notes) are posted/edited through
+   the SDK, not through `send()`, so they get `redact_secrets()` rather than
+   the blocking guard: a known credential is replaced with `[redacted]`, but a
+   short, transformed or otherwise *unknown* secret still gets through. The
+   same limit applies to the exec-approval prompt text and the upload content
+   scan.
 4. **`mask_pii()` is not a data-loss-prevention guarantee.** It masks fields at
    chosen call sites by pattern; it is not applied to all output and does not
    recognise arbitrary secret values.

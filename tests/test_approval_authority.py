@@ -105,10 +105,21 @@ class TestAuthorityPolicy:
         assert settings.resolve_approval_authority() == "owner"
 
     def test_invalid_value_falls_back_to_anyone_with_a_warning(self, monkeypatch, caplog):
-        """A typo must not lock an install out of its own approvals."""
+        """Outside a profile, a typo must not lock an install out entirely."""
         monkeypatch.setenv("ZULIP_APPROVAL_AUTHORITY", "just-me")
         with caplog.at_level("WARNING"):
             assert settings.resolve_approval_authority() == "anyone"
+        assert "ZULIP_APPROVAL_AUTHORITY" in caplog.text
+
+    def test_an_invalid_override_does_not_open_a_profile_that_closed_it(
+        self, monkeypatch, caplog
+    ):
+        """Under the recommended profile, a typo falls back to the profile's
+        owner rule, not to anyone."""
+        monkeypatch.setenv("ZULIP_PROFILE", "recommended")
+        monkeypatch.setenv("ZULIP_APPROVAL_AUTHORITY", "onwer")
+        with caplog.at_level("WARNING"):
+            assert settings.resolve_approval_authority() == "owner"
         assert "ZULIP_APPROVAL_AUTHORITY" in caplog.text
 
     def test_recommended_profile_restricts_to_the_owner(self, monkeypatch):

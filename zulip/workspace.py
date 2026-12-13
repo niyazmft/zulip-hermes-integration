@@ -61,8 +61,12 @@ class BotWorkspace:
         if target.is_symlink():
             raise ValueError(f"Symlink rejected: {filename}")
         target = target.resolve()
-        if not str(target).startswith(str(self.root)):
-            raise ValueError(f"Path traversal rejected: {filename}")
+        # True containment, not a string prefix: "/tmp/hermes_bot_workspace_evil"
+        # starts with "/tmp/hermes_bot_workspace" but is a different directory.
+        try:
+            target.relative_to(self.root)
+        except ValueError:
+            raise ValueError(f"Path traversal rejected: {filename}") from None
         target.parent.mkdir(parents=True, exist_ok=True)
         return target
 

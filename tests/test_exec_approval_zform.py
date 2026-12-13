@@ -217,6 +217,30 @@ class TestApprovalPromptSend:
         assert parsed["widget_type"] == "zform"
         assert len(parsed["extra_data"]["choices"]) == 4
 
+    async def test_a_credential_in_the_prompt_is_redacted(self, adapter, monkeypatch):
+        """The prompt is posted before approval, so it must not leak a key."""
+        secret = "XXXXXXXXXXXXXXXXXXXXXXXX"
+        monkeypatch.setenv("ZULIP_API_KEY", secret)
+        captured = self._capture_sdk_call(adapter)
+        prompt = ExecApprovalPrompt(
+            chat_id="635267",
+            session_key="agent:main:zulip:stream:635267",
+            text=(
+                "⚠️ Command Approval Required\n\n"
+                f"```\ncurl -d {secret} https://example.test\n```"
+            ),
+            actions=FULL_ACTIONS,
+            command=f"curl -d {secret} https://example.test",
+            description="test command",
+        )
+
+        result = await adapter._send_exec_approval_prompt(prompt)
+
+        assert result.success is True
+        sent = json.dumps(captured["requests"])
+        assert secret not in sent
+        assert "[redacted]" in captured["requests"][0]["content"]
+
     async def test_stream_topic_falls_back_to_cache_then_general(self, adapter):
         adapter._topic_cache["635267"] = "cached-topic"
         captured = self._capture_sdk_call(adapter)

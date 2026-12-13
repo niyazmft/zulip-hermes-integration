@@ -294,6 +294,23 @@ def import_zulip_sdk() -> Any:
     return sdk
 
 
+def _is_lookup_operand(raw: str) -> bool:
+    """Whether ``raw`` is a numeric id or a plain email address.
+
+    ``call_endpoint`` interpolates this into ``users/{raw}``. A value carrying
+    a path separator, query, fragment or control character could pivot the
+    authenticated GET to another endpoint, so only the two shapes the API
+    actually accepts are allowed through.
+    """
+    if raw.isdigit():
+        return True
+    if "@" not in raw or len(raw) > 320:
+        return False
+    if any(ch in raw for ch in "/\\?#%\x00") or any(ch.isspace() for ch in raw):
+        return False
+    return True
+
+
 def user_lookup_call(
     client: Any, user_id_or_email: Any
 ) -> tuple[Callable[..., Any] | None, tuple[Any, ...]]:
@@ -306,7 +323,7 @@ def user_lookup_call(
     the email case that ``get_user_by_id`` cannot.
     """
     raw = str(user_id_or_email or "").strip()
-    if not raw:
+    if not raw or not _is_lookup_operand(raw):
         return None, ()
     by_id = getattr(client, "get_user_by_id", None)
     if raw.isdigit() and callable(by_id):

@@ -487,3 +487,40 @@ class TestBoardRotation:
         await trace.finish("Done.")
 
         assert len(rec.posts) == 1, "the normal path still edits one board"
+
+
+class TestTraceSecretRedaction:
+    """Trace writes bypass send(), so the known-secret guard runs here (#139)."""
+
+    SECRET = "XXXXXXXXXXXXXXXXXXXXXXXX"
+
+    def _adapter(self, secrets):
+        class Adapter:
+            def _known_secrets(self):
+                return secrets
+
+        return Adapter()
+
+    def test_known_credentials_are_redacted(self, monkeypatch):
+        from zulip import tracing
+        from zulip.secret_guard import KnownSecret
+
+        monkeypatch.delenv("ZULIP_BLOCK_SECRET_LEAKS", raising=False)
+        adapter = self._adapter(
+            [KnownSecret("env.ZULIP_API_KEY", self.SECRET)]
+        )
+        assert (
+            tracing.redact_trace_content(adapter, f"key {self.SECRET} end")
+            == "key [redacted] end"
+        )
+
+    def test_the_guard_can_be_disabled(self, monkeypatch):
+        from zulip import tracing
+        from zulip.secret_guard import KnownSecret
+
+        monkeypatch.setenv("ZULIP_BLOCK_SECRET_LEAKS", "0")
+        adapter = self._adapter(
+            [KnownSecret("env.ZULIP_API_KEY", self.SECRET)]
+        )
+        text = f"key {self.SECRET} end"
+        assert tracing.redact_trace_content(adapter, text) == text

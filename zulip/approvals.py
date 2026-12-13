@@ -21,8 +21,8 @@ This module owns the whole concern: the widget payload
 (:func:`send_exec_approval_prompt`) behind the adapter's
 ``_send_exec_approval_prompt`` hook.
 
-Layering: L3 — depends on ``zulip.logger`` (L0) and ``zulip.zulip_client`` (L1)
-plus the host's ``gateway.platforms.base``. The send path takes the adapter as
+Layering: L2 — depends on ``zulip.logger`` (L0), ``zulip.zulip_client`` (L0),
+``zulip.secret_guard`` (L1) and the host's ``gateway.platforms.base``. The send path takes the adapter as
 an opaque collaborator and reads its ``client`` / ``_sdk_call`` /
 ``_send_timeout`` / ``_audit_logger`` / ``_routed_topic`` / ``_topic_cache`` at
 call time, so an instance patch of any of those still takes effect.
@@ -47,6 +47,12 @@ except ImportError:  # pragma: no cover - gateways < 0.21.3
     ExecApprovalPrompt = Any  # type: ignore[assignment,misc]
 
 from .logger import format_zulip_log, mask_pii
+from .secret_guard import (
+    block_secret_leaks_enabled,
+    describe_leaked_secrets,
+    find_leaked_secrets,
+    redact_secrets,
+)
 from .zulip_client import parse_target
 
 logger = logging.getLogger(__name__)
@@ -186,6 +192,39 @@ async def send_exec_approval_prompt(
     widget_content = zform_widget_for_approval(prompt)
     instructions = approval_fallback_instructions(prompt)
     content = prompt.text if not instructions else f"{prompt.text}\n\n{instructions}"
+
+    # The prompt is posted BEFORE any decision, so it must not become the
+    # credential's exit. This path calls the SDK directly (not outbound.send),
+    # so it runs the same known-secret guard here. Redact rather than refuse:
+    # the prompt still has to render, or the approval lapses into a timeout.
+    try:
+        secrets = (
+            adapter._known_secrets() if block_secret_leaks_enabled() else []
+        )
+    except Exception:
+        secrets = []
+    if secrets:
+        hits = find_leaked_secrets(content, secrets)
+        if hits:
+            content, _ = redact_secrets(content, secrets)
+            logger.error(
+                "zulip approval prompt redacted host credentials [%s]",
+                describe_leaked_secrets(hits),
+            )
+            try:
+                await adapter._audit_logger.log_event(
+                    "secret_leak_blocked",
+                    {
+                        "chat_id": mask_pii(str(prompt.chat_id)),
+                        "direction": "outbound",
+                        "transport": "approval_prompt",
+                        "sources": [hit.name for hit in hits],
+                        "count": len(hits),
+                    },
+                )
+            except Exception:
+                pass
+
     try:
         target = parse_target(prompt.chat_id)
     except Exception as e:

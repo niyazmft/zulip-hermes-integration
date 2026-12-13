@@ -10,6 +10,7 @@ file.
 """
 
 import json
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -19,6 +20,7 @@ from zulip.media import (
     deny_reason,
     upload_file_to_zulip,
 )
+from zulip.secret_guard import KnownSecret
 
 
 def _client():
@@ -52,6 +54,10 @@ DENIED_NAMES = [
     "zulip_allowlist.json",
     "zulip_dedupe_bot@example.com.json",
     "zulip_queue_bot@example.com.json",
+    "zulip_conversations_bot_example_com.db",
+    "zulip_conversations_bot_example_com.db-wal",
+    "zulip_traces_bot@example.com.json",
+    "zulip_display_names.json",
 ]
 
 DENIED_DIRS = [
@@ -186,6 +192,101 @@ class TestAllowedUploads:
 
         assert url == "https://zulip.example.com/user_uploads/1/x.bin"
         client.upload_file.assert_called_once()
+
+
+class TestContentSecretGuard:
+    """The name denylist cannot see a credential copied into a harmless file."""
+
+    SECRET = "XXXXXXXXXXXXXXXXXXXXXXXX"
+
+    def _secrets(self):
+        return [KnownSecret("env.ZULIP_API_KEY", self.SECRET)]
+
+    @pytest.mark.asyncio
+    async def test_file_content_containing_a_known_secret_is_refused(self, tmp_path):
+        target = tmp_path / "report.csv"
+        target.write_text(f"provider,key\nzulip,{self.SECRET}\n")
+
+        client = _client()
+        with pytest.raises(SensitiveUploadRefused, match="file contains"):
+            await upload_file_to_zulip(
+                client,
+                str(target),
+                str(tmp_path),
+                account_id="bot@example.com",
+                secrets=self._secrets(),
+            )
+
+        client.upload_file.assert_not_called()
+
+        audit = "".join(
+            p.read_text()
+            for p in Path(tmp_path).rglob("*.audit.log")
+        )
+        assert self.SECRET not in audit
+        assert "credential in file content" in audit
+
+    @pytest.mark.asyncio
+    async def test_a_secret_split_across_chunks_is_still_found(self, tmp_path):
+        target = tmp_path / "big.bin"
+        # Straddle the 1 MiB read boundary.
+        target.write_bytes(b"x" * (1024 * 1024 - 5) + self.SECRET.encode())
+
+        with pytest.raises(SensitiveUploadRefused, match="file contains"):
+            await upload_file_to_zulip(
+                _client(),
+                str(target),
+                str(tmp_path),
+                secrets=self._secrets(),
+            )
+
+    @pytest.mark.asyncio
+    async def test_filename_containing_a_known_secret_is_refused(self, tmp_path):
+        target = tmp_path / f"report-{self.SECRET}.csv"
+        target.write_text("ordinary")
+
+        with pytest.raises(SensitiveUploadRefused, match="file name"):
+            await upload_file_to_zulip(
+                _client(),
+                str(target),
+                str(tmp_path),
+                secrets=self._secrets(),
+            )
+
+    @pytest.mark.asyncio
+    async def test_clean_content_still_uploads_when_secrets_are_known(self, tmp_path):
+        target = tmp_path / "report.csv"
+        target.write_text("id,value\n1,42\n")
+
+        client = _client()
+        url = await upload_file_to_zulip(
+            client,
+            str(target),
+            str(tmp_path),
+            secrets=self._secrets(),
+        )
+
+        assert url == "https://zulip.example.com/user_uploads/1/x.bin"
+        client.upload_file.assert_called_once()
+
+    def test_the_log_summary_never_carries_the_secret(self):
+        from zulip.media import upload_error_summary
+
+        exc = SensitiveUploadRefused(
+            f"Refusing to upload: /tmp/report-{self.SECRET}.csv (credential)",
+            reason="credential in file name",
+        )
+        summary = upload_error_summary(exc)
+        assert self.SECRET not in summary
+        assert "credential in file name" in summary
+
+    @pytest.mark.asyncio
+    async def test_a_directory_is_refused_as_a_non_regular_file(self, tmp_path):
+        target = tmp_path / "folder"
+        target.mkdir()
+
+        with pytest.raises(ValueError, match="Not a regular file"):
+            await upload_file_to_zulip(_client(), str(target), str(tmp_path))
 
     @pytest.mark.asyncio
     async def test_delimited_env_segment_is_required(self, tmp_path):

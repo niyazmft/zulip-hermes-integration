@@ -81,6 +81,20 @@ class TestUserLookupCall:
     def test_empty_input_is_not_a_lookup(self, value):
         assert _user_lookup_call(Sdk091Client(), value) == (None, ())
 
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "../messages",
+            "../../api/v1/users",
+            "users?x=1",
+            "a/b@example.com",
+            "user@example.com%00",
+            "user name@example.com",
+        ],
+    )
+    def test_path_shaped_operand_is_refused(self, value):
+        assert _user_lookup_call(Sdk091Client(), value) == (None, ())
+
     def test_regression_196_client_has_no_get_user_attribute(self):
         """The exact shape that broke #183: 0.9.1 has no ``get_user``."""
         client = Sdk091Client()

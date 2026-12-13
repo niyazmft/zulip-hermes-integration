@@ -341,12 +341,18 @@ async def _send_uploaded_media(
     data_dir = runtime_scope.get_profile_data_dir()
     try:
         url = await media.upload_file_to_zulip(
-            adapter.client, file_path, data_dir, account_id=adapter.email
+            adapter.client,
+            file_path,
+            data_dir,
+            account_id=adapter.email,
+            # The name denylist cannot see a credential copied to report.csv;
+            # scan the bytes at the same choke point the text guard uses.
+            secrets=known_secrets(adapter) if block_secret_leaks_enabled() else None,
         )
     except Exception as e:
         logger.error(
             "[%s] native media upload failed [file=%s]: %s",
-            adapter.name, mask_pii(file_path), e,
+            adapter.name, mask_pii(file_path), media.upload_error_summary(e),
         )
         text = "⚠️ Couldn't deliver the image attachment." if as_image else "⚠️ Couldn't deliver the file attachment."
         if caption:
@@ -472,12 +478,24 @@ async def send(
                 continue
             try:
                 url = await media.upload_file_to_zulip(
-                    adapter.client, file_path, data_dir, account_id=adapter.email
+                    adapter.client,
+                    file_path,
+                    data_dir,
+                    account_id=adapter.email,
+                    secrets=(
+                        known_secrets(adapter)
+                        if block_secret_leaks_enabled()
+                        else None
+                    ),
                 )
                 uploaded_urls.append(url)
                 uploaded_local_paths.append(file_path)
             except Exception as e:
-                logger.error("zulip upload failed [file=%s]: %s", mask_pii(file_path), e)
+                logger.error(
+                    "zulip upload failed [file=%s]: %s",
+                    mask_pii(file_path),
+                    media.upload_error_summary(e),
+                )
 
     # Clean up local temp files after upload (best-effort)
     for local_path in uploaded_local_paths:

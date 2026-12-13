@@ -42,7 +42,7 @@ LAYERS: dict[int, tuple[str, ...]] = {
         "zulip_client",
     ),
     1: (
-        "activity_trace", "admin_actions", "approvals", "audit_logger",
+        "activity_trace", "admin_actions", "audit_logger",
         "commands", "history", "model_picker", "policy", "probe", "prompt",
         "reactions",
         # reaction_io (#309) imports reaction_triggers (L0) and logger (L0).
@@ -54,7 +54,9 @@ LAYERS: dict[int, tuple[str, ...]] = {
         "engagement",
     ),
     2: (
-        "approval_outcomes", "connection", "media", "pairing", "platform_api",
+        # approvals moved up from L1 with the approval-prompt secret guard:
+        # it now imports secret_guard (L1) and must sit strictly above it.
+        "approval_outcomes", "approvals", "connection", "media", "pairing", "platform_api",
         # history_fetch (#310) imports history/commands/policy (L1) and
         # zulip_client/logger (L0).
         "history_fetch",
