@@ -90,6 +90,27 @@ from .zulip_client import (
 
 logger = logging.getLogger(__name__)
 
+#: Cap for the per-chat context counters. Rotated DM sessions and group DMs
+#: create new chat ids, so without a cap these maps grew for the life of the
+#: process. The value only affects context-window hints, so evicting the
+#: least-recently-used chat is safe.
+MAX_TRACKED_CHATS = 5000
+
+
+def _track(mapping: Any, key: str, value: Any) -> None:
+    """Set one chat-tracker entry and evict the oldest past the cap.
+
+    Works with the adapter's ``OrderedDict`` (LRU order) and with a plain dict
+    (insertion order), so tests that replace the attribute keep working.
+    """
+    mapping[key] = value
+    move = getattr(mapping, "move_to_end", None)
+    if callable(move):
+        move(key)
+    while len(mapping) > MAX_TRACKED_CHATS:
+        mapping.pop(next(iter(mapping)))
+
+
 # A stream message the bot was not addressed in, under ``ZULIP_SOFT_GATE``.
 #
 # The tag used to ride ``MessageEvent.metadata`` (``"addressed": False``), which
@@ -744,7 +765,7 @@ async def handle_message(adapter: Any, message: dict) -> None:
         if adapter._dm_session_turn_limit > 0:
             base_key = chat_id
             turn_count = adapter._dm_base_message_counts.get(base_key, 0) + 1
-            adapter._dm_base_message_counts[base_key] = turn_count
+            _track(adapter._dm_base_message_counts, base_key, turn_count)
             epoch = (turn_count - 1) // adapter._dm_session_turn_limit
             if epoch > 0:
                 chat_id = f"{base_key}:session:{epoch}"
@@ -765,11 +786,11 @@ async def handle_message(adapter: Any, message: dict) -> None:
     # --- Context-mitigation metadata ---
     now = time.time()
     msg_count = adapter._message_counts.get(chat_id, 0) + 1
-    adapter._message_counts[chat_id] = msg_count
+    _track(adapter._message_counts, chat_id, msg_count)
 
     last_time = adapter._last_message_time.get(chat_id)
     session_gap = (now - last_time) if last_time else 0
-    adapter._last_message_time[chat_id] = now
+    _track(adapter._last_message_time, chat_id, now)
 
     # Detect topic change in streams
     topic_changed = False
@@ -777,7 +798,7 @@ async def handle_message(adapter: Any, message: dict) -> None:
         prev_topic = adapter._last_topic_cache.get(chat_id)
         if prev_topic and prev_topic != topic:
             topic_changed = True
-        adapter._last_topic_cache[chat_id] = topic
+        _track(adapter._last_topic_cache, chat_id, topic)
 
     extra_meta.update({
         "conversation_turn": msg_count,

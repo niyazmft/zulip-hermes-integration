@@ -1,5 +1,7 @@
 """Smoke tests for ZulipAdapter import and basic instantiation."""
 
+import asyncio
+
 import pytest
 
 
@@ -99,6 +101,20 @@ class TestNewApiMethods:
         monkeypatch.setattr(zulip_client_module, "zulip", MockZulipModule())
         from zulip.adapter import ZulipAdapter
         return ZulipAdapter(mock_platform_config)
+
+    @pytest.mark.asyncio
+    async def test_spawn_background_holds_then_releases_the_task(self, adapter):
+        gate = asyncio.Event()
+
+        async def work():
+            await gate.wait()
+
+        task = adapter._spawn_background(work())
+        assert task in adapter._background_tasks
+        gate.set()
+        await task
+        await asyncio.sleep(0)  # let the done-callback run
+        assert task not in adapter._background_tasks
 
     @pytest.mark.asyncio
     async def test_fetch_messages(self, adapter):

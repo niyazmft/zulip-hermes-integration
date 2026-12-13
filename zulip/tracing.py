@@ -580,9 +580,6 @@ async def finish_trace(adapter: Any, event: Any, outcome: Any) -> None:
     """Finalize a work item's trace. Never raises into the gateway loop."""
     if not adapter._trace_cfg.enabled:
         return
-    source = getattr(event, "source", None)
-    chat_id = str(getattr(source, "chat_id", "") or "")
-    metadata = outbound.route_metadata(event)
     key = trace_key_for_event(event)
     trace = adapter._traces.pop(key, None)
     if trace is None:

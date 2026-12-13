@@ -65,7 +65,6 @@ def get_cached_client(site: str, email: str, api_key: str, *, _zulip_mod: Any = 
     # Configure connection pooling for the client's requests session.
     # This reuses TCP connections across API calls, reducing latency.
     try:
-        import requests
         from requests.adapters import HTTPAdapter
         from urllib3.util.retry import Retry
 

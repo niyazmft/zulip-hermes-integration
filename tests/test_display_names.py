@@ -69,6 +69,20 @@ class TestDisplayNameCache:
         assert second.get("42") is None
         assert second.size() == 0
 
+    def test_an_unchanged_name_is_not_rewritten_on_every_message(self, cache):
+        cache.put("42", "Alice")
+        saves = []
+        cache.save = lambda: saves.append(1)
+        cache.put("42", "Alice")
+        assert saves == [], "the event payload repeats the name on every message"
+
+    def test_a_changed_name_is_persisted_immediately(self, cache):
+        cache.put("42", "Alice")
+        saves = []
+        cache.save = lambda: saves.append(1)
+        cache.put("42", "Alicia")
+        assert saves == [1]
+
     def test_file_written_0600(self, cache):
         cache.put("42", "Alice")
         mode = stat.S_IMODE(cache.path.stat().st_mode)

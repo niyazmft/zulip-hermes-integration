@@ -266,7 +266,7 @@ async def download_upload(
     try:
         import requests
     except ImportError:
-        raise ImportError("requests package required for media download")
+        raise ImportError("requests package required for media download") from None
 
     base = urlparse(base_url)
     target = urlparse(url)
@@ -380,7 +380,7 @@ async def fetch_upload(
     try:
         import requests
     except ImportError:
-        raise ImportError("requests package required for media download")
+        raise ImportError("requests package required for media download") from None
 
     def _fetch():
         return requests.get(
@@ -726,11 +726,11 @@ async def upload_file_to_zulip(
                 str(original), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
             )
         except FileNotFoundError:
-            raise ValueError(f"File not found: {candidate}")
+            raise ValueError(f"File not found: {candidate}") from None
         except OSError as e:
             if e.errno == errno.ELOOP:
-                raise ValueError(f"Symlink rejected: {candidate}")
-            raise ValueError(f"Cannot access file: {candidate}: {e}")
+                raise ValueError(f"Symlink rejected: {candidate}") from None
+            raise ValueError(f"Cannot access file: {candidate}: {e}") from e
 
         # If we got a file descriptor, it's not a symlink (O_NOFOLLOW would have
         # raised ELOOP/EMLINK for symlinks). Now resolve the path for the
@@ -822,7 +822,7 @@ async def upload_file_to_zulip(
             str(resolved), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
         )
     except OSError as e:
-        raise ValueError(f"Cannot read file: {file_path}: {e}")
+        raise ValueError(f"Cannot read file: {file_path}: {e}") from e
 
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):

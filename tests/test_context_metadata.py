@@ -246,3 +246,31 @@ class TestDmSessionRotation:
         assert second == f"{first}:session:1"
         assert list(adapter._dm_base_message_counts) == [first]
         assert adapter._dm_base_message_counts[first] == 2
+
+
+class TestChatTrackerBounds:
+    """The context counters must not grow with rotated DM sessions."""
+
+    def test_oldest_entry_is_evicted_past_the_cap(self, monkeypatch):
+        from collections import OrderedDict
+
+        from zulip import inbound
+
+        monkeypatch.setattr(inbound, "MAX_TRACKED_CHATS", 2)
+        mapping = OrderedDict()
+        for index in range(4):
+            inbound._track(mapping, str(index), index)
+        assert list(mapping) == ["2", "3"]
+
+    def test_a_refreshed_entry_moves_to_the_end(self, monkeypatch):
+        from collections import OrderedDict
+
+        from zulip import inbound
+
+        monkeypatch.setattr(inbound, "MAX_TRACKED_CHATS", 2)
+        mapping = OrderedDict()
+        inbound._track(mapping, "a", 1)
+        inbound._track(mapping, "b", 2)
+        inbound._track(mapping, "a", 3)  # refresh
+        inbound._track(mapping, "c", 4)  # evicts the least-recently-used
+        assert list(mapping) == ["a", "c"]

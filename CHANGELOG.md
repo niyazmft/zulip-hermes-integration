@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- **An oversized `ZULIP_STREAM_OVERRIDES` no longer raises `UnboundLocalError`.**
+  The size guard called a helper defined below it; the defensive “ignore the
+  bad value” path now actually ignores it.
+- **Chat context counters are bounded.** `_message_counts` / `_last_message_time`
+  grew with every rotated DM session; both are now bounded LRU maps, as are the
+  per-stream topic cache and DM turn counters.
+- **Background tasks are retained until completion**, so recovery and
+  delete-event work cannot be garbage-collected mid-run, and the adapter owns
+  the reference set it already used for coordinated turns.
+- **The display-name cache no longer rewrites its file for every message.** An
+  unchanged name is persisted at most once per refresh window; a changed name
+  still writes immediately.
+- **`safe_delete_temp_file` uses true path containment**, not a string prefix
+  (`/tmp_evil` is no longer treated as inside `/tmp`).
+- **Cleaned unused imports/locals and two undefined annotation names**
+  (`Optional`, `Any`).
+
 ### Security
 - **Inbound upload links are path-validated.** A crafted `/user_uploads/...` link with
   `..` segments could make `requests` normalise the path onto another same-origin

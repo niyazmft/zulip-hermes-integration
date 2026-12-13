@@ -87,6 +87,24 @@ class TestBotWorkspace:
         _safe_delete_temp_file(str(f))
         assert not f.exists()
 
+    def test_safe_delete_skips_a_prefix_sibling(self, tmp_path, monkeypatch):
+        """`/tmp_evil` starts with `/tmp` as a string but is a different dir."""
+        from zulip.adapter import _safe_delete_temp_file
+
+        root = tmp_path / "tmpdir"
+        root.mkdir()
+        sibling = tmp_path / "tmpdir_evil"
+        sibling.mkdir()
+        target = sibling / "x.txt"
+        target.write_text("x")
+        # Point the helper at a writable temp root; on Linux /tmp itself is
+        # not writable, so the sibling cannot be created next to it.
+        monkeypatch.setattr(tempfile, "gettempdir", lambda: str(root))
+
+        _safe_delete_temp_file(str(target))
+
+        assert target.exists(), "a prefix sibling is not inside the temp dir"
+
     def test_safe_delete_skips_non_tmp(self, tmp_path):
         from zulip.adapter import _safe_delete_temp_file
         # Create file outside tmp

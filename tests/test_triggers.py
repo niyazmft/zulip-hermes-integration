@@ -203,6 +203,15 @@ class TestResolveStreamOverrides:
         monkeypatch.setenv("ZULIP_STREAM_OVERRIDES", "not json{")
         assert _resolve_stream_overrides() == {}
 
+    def test_oversized_value_is_ignored_not_raised(self, monkeypatch, caplog):
+        """Regression: the size guard called _remember before it was defined."""
+        monkeypatch.setenv(
+            "ZULIP_STREAM_OVERRIDES", '{"a": "' + "x" * 11000 + '"}'
+        )
+        with caplog.at_level("WARNING"):
+            assert _resolve_stream_overrides() == {}
+        assert "exceeds max size" in caplog.text
+
     def test_non_object_ignored(self, monkeypatch):
         monkeypatch.setenv("ZULIP_STREAM_OVERRIDES", '["bot lab"]')
         assert _resolve_stream_overrides() == {}
