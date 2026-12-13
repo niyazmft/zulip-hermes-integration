@@ -30,7 +30,7 @@ before the bot is useful.
 |---|---|---|
 | **Owner identity** | The Zulip **bot owner**, fetched from the API — zero typing. `ZULIP_OWNER_EMAIL` is the explicit override. | `zulip/policy.py`, `ZulipAdapter.seed_bot_owner_dm_allowlist` |
 | **Setup** | Three credentials, then **one** question: *"Use the recommended setup?"* (default yes) | `zulip/cli.py::interactive_setup` |
-| **Later access** | `zulip config` — effective-config view plus a curated wizard | `zulip/cli.py::main`, `zulip/config.sh` |
+| **Later access** | `zulip config` — effective-config view plus a curated wizard. The wizard asks the posture first and can switch it either way (`recommended` / `off`). | `zulip/cli.py::main`, `run_config_wizard`; `zulip/config.sh` |
 | **Trigger scope** | Every stream the bot is subscribed to, **mention-gated** | `ZULIP_CHATMODE=oncall` |
 | **Memory scope** | **Conversation-scoped** — a topic is remembered only once the bot was addressed in it | `zulip/history.py::AddressedTopicTracker` |
 | **Reaction triggers** | `+1` proceed · `repeat` / `arrows_counterclockwise` different approach · `test_tube` tests · `question` explain. Fireable by anyone who can already mention the bot. | `zulip/runtime_scope.py::RECOMMENDED_REACTION_TRIGGERS` |
@@ -228,6 +228,13 @@ Two placements are forced, and are not accidents:
 writes **only deviations**: answering with the value the profile already supplies
 *removes* the entry rather than restating it, so `.env` stays a short list of
 where this install differs instead of a copy of the profile.
+
+The wizard asks the posture first (`recommended` or `off`). Choosing `off`
+removes the marker rather than writing a value the resolver ignores; either way
+the remaining questions are measured against the chosen posture, and entries the
+new posture supplies verbatim are pruned. That is the one deviation from "the
+wizard never restates the baseline" that a posture switch requires: without the
+prune, `.env` would turn back into a partial copy of the profile.
 
 The curated tier deliberately omits `ZULIP_REQUIRE_MENTION` — offering a knob
 that does nothing is worse than omitting it. `ZULIP_CHATMODE`, which actually

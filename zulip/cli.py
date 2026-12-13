@@ -631,20 +631,29 @@ CURATED_KNOBS: tuple[CuratedKnob, ...] = (
     ),
 )
 
-#: Shown in the curated view, but deliberately **not** a wizard question.
+#: Shown in the curated view **and** asked first by the wizard (#299).
 #:
 #: The profile is the baseline every other curated knob is measured against
-#: (:func:`baseline_value`), not a deviation from it. Offering it in the wizard
-#: would let one answer rewrite the meaning of every other answer collected in the
-#: same run -- "set activity_trace=false" means one thing under the recommended
-#: posture and another under the legacy defaults. Making it settable needs a
-#: decision about what the wizard writes when you pick it (#299); until then it is
-#: displayed with its source, because "what did it decide for me?" is unanswerable
-#: without the one knob that decides the rest.
+#: (:func:`baseline_value`), not a deviation from it, so it is not a member of
+#: :data:`CURATED_KNOBS`. The wizard asks it as a separate first question and
+#: then measures the rest of the run against the *chosen* posture, which is what
+#: stops one answer from silently changing what the others mean.
 _PROFILE_KNOB = "ZULIP_PROFILE"
 _PROFILE_SUMMARY = (
     "Named default posture; 'recommended' turns on the shared-teammate setup. "
     "Unset means the legacy defaults"
+)
+
+#: The posture question. It is asked **first**, before any curated knob, and it
+#: is not a member of :data:`CURATED_KNOBS`: it is the baseline those questions
+#: are measured against, so it must be settled before their `current` values and
+#: baselines are computed. "off" is not written as a value; it means *remove the
+#: marker* (issue #299).
+_PROFILE_QUESTION = CuratedKnob(
+    _PROFILE_KNOB,
+    "",
+    _PROFILE_SUMMARY,
+    (runtime_scope.PROFILE_RECOMMENDED, "off"),
 )
 
 
@@ -746,14 +755,21 @@ def declared_settings() -> list[tuple[str, str]]:
     return rows
 
 
-def baseline_value(knob: CuratedKnob) -> str:
+def baseline_value(knob: CuratedKnob, *, profile: Optional[str] = None) -> str:
     """What the profile-or-built-in default supplies, *ignoring* the environment.
 
     This is what the wizard measures a deviation against: restating it must leave
     no entry in ``.env``, or the file stops being a list of deviations and becomes
     a copy of the profile.
+
+    ``profile`` names the posture to measure against. ``None`` means the active
+    profile (the historical behaviour); ``""`` means the legacy built-in
+    defaults, which is what the wizard uses for the rest of a run in which the
+    operator just chose to unset the marker (#299).
     """
-    preset = runtime_scope.preset_for_profile(runtime_scope.active_profile())
+    preset = runtime_scope.preset_for_profile(
+        runtime_scope.active_profile() if profile is None else profile
+    )
     if preset is not None and knob.name in preset:
         return preset[knob.name]
     return knob.default
@@ -814,9 +830,8 @@ def render_config(*, advanced: bool = False) -> str:
             "",
             "  The remaining declared knobs are plumbing with a default of their",
             "  own; add --advanced to list them.",
-            f"  {_PROFILE_KNOB} is the baseline every row above is measured against,",
-            "  so it is shown here but never asked by the wizard: change it by",
-            "  editing .env (the setup wizard writes it for you).",
+            f"  {_PROFILE_KNOB} is the baseline every row above is measured against;",
+            "  the wizard asks it first and measures the rest against your answer.",
         ]
     if soft_gate_observe_conflict():
         # Same string the adapter logs at startup, so the CLI and the log cannot
@@ -904,8 +919,19 @@ def write_env_lines(path: Path, lines: list[str]) -> None:
         pass
 
 
-def _ask_curated(knob: CuratedKnob, current: str, source: str) -> Optional[str]:
-    """One wizard question. Enter keeps the value; ``-`` returns to the baseline."""
+def _ask_curated(
+    knob: CuratedKnob,
+    current: str,
+    source: str,
+    *,
+    baseline: Optional[str] = None,
+) -> Optional[str]:
+    """One wizard question. Enter keeps the value; ``-`` returns to the baseline.
+
+    ``baseline`` is the value ``-`` resolves to. The wizard passes the *chosen*
+    posture's baseline, which may differ from the process's active profile when
+    the operator changed posture earlier in the same run (#299).
+    """
     hint = f" [{'/'.join(knob.choices)}]" if knob.choices else ""
     print()
     print(f"{knob.name} — {knob.summary}")
@@ -917,23 +943,122 @@ def _ask_curated(knob: CuratedKnob, current: str, source: str) -> Optional[str]:
     if not raw:
         return None
     if raw == "-":
-        return baseline_value(knob)
+        return baseline if baseline is not None else baseline_value(knob)
     return raw
+
+
+def _ask_posture(
+    ask: Any, lines: list[str], changes: list[str]
+) -> tuple[str, bool, list[str]]:
+    """Ask the posture question and apply it. Returns ``(posture, changed)``.
+
+    ``posture`` is the profile name now chosen, or ``""`` for the legacy
+    defaults. Choosing ``off`` (or ``-``) *removes* the marker rather than
+    writing a second value: an unknown profile is ignored by the resolver, so
+    writing ``off`` would leave the install on the legacy defaults with a
+    misleading line in ``.env``.
+    """
+    from_file = _env_file_value(lines, _PROFILE_KNOB)
+    if from_file:
+        current, source = from_file, runtime_scope.SOURCE_ENV
+    else:
+        resolved = runtime_scope.resolve_setting(_PROFILE_KNOB, "")
+        current, source = resolved.value or "", resolved.source
+
+    answer = ask(_PROFILE_QUESTION, current, source)
+    if answer is None:
+        return (current.strip().lower(), False, lines)
+    answer = answer.strip().lower()
+    if answer in ("", "-", "off", "none", "legacy"):
+        if not current:
+            return "", False, lines
+        lines, removed = _remove_env_lines(lines, _PROFILE_KNOB)
+        if removed:
+            changes.append(f"{_PROFILE_KNOB} -> legacy defaults (removed)")
+        return "", True, lines
+    if answer == current.strip().lower():
+        return answer, False, lines
+    lines = _set_env_lines(lines, _PROFILE_KNOB, answer)
+    changes.append(f"{_PROFILE_KNOB}={answer}")
+    return answer, True, lines
+
+
+def _current_under_posture(knob: CuratedKnob, posture: str) -> tuple[str, str]:
+    """The value and source the wizard should show for ``knob``.
+
+    The file was consulted first by the caller. When the chosen posture is the
+    one the process is already running, the historical resolution is used so an
+    environment-only value still shows up. After a posture change the process
+    environment describes the *old* posture, so it is ignored and the new
+    preset-or-default is shown instead (#299).
+    """
+    if posture == (runtime_scope.active_profile() or ""):
+        resolved = runtime_scope.resolve_setting(knob.name, knob.default)
+        return resolved.value or "", resolved.source
+    preset = runtime_scope.preset_for_profile(posture or None)
+    if preset is not None and knob.name in preset:
+        return preset[knob.name], runtime_scope.SOURCE_PROFILE
+    return knob.default, runtime_scope.SOURCE_DEFAULT
+
+
+def _prune_supplied_by_posture(
+    lines: list[str], posture: str, changes: list[str]
+) -> list[str]:
+    """Drop explicit entries the newly chosen posture supplies verbatim.
+
+    Keeps the deviations-only invariant true across a posture switch, not just
+    while answering: an entry equal to the new preset is no longer a deviation
+    and would otherwise turn ``.env`` back into a partial copy of the profile.
+    Entries that genuinely differ still win over the preset and stay.
+    """
+    for knob in CURATED_KNOBS:
+        from_file = _env_file_value(lines, knob.name)
+        if not from_file or from_file != baseline_value(knob, profile=posture):
+            continue
+        lines, removed = _remove_env_lines(lines, knob.name)
+        if removed:
+            changes.append(f"{knob.name} -> supplied by the new posture (removed)")
+    return lines
 
 
 def run_config_wizard(
     *, env_path: Optional[Path] = None, prompter: Any = None
 ) -> list[str]:
-    """Ask the curated questions and write **only the deviations** (#216).
+    """Ask the posture, then the curated questions, writing only deviations.
 
     Returns the changes made, so the caller can report them and tests can assert
     on them. A value equal to the profile-or-built-in baseline is written as an
     *absence*: the profile stays the baseline and ``.env`` stays a short list of
     the places this install differs from it, rather than a ballooning copy.
+
+    The posture question runs first (#299): choosing ``recommended`` writes the
+    marker, choosing ``off`` removes it, and either way the remaining questions
+    are measured against the chosen baseline. Entries the new posture supplies
+    verbatim are pruned, so the deviations-only rule survives a posture switch.
     """
     path = Path(env_path) if env_path is not None else env_file_path()
     lines = _read_env_lines(path)
     changes: list[str] = []
+
+    # The posture is settled first, because it is the baseline every other
+    # question is measured against (#299). Continuing the run against the new
+    # baseline means an earlier answer can never mean something different from
+    # what it meant when it was given.
+    posture, posture_changed, lines = _ask_posture(
+        prompter or _ask_curated, lines, changes
+    )
+    if posture_changed:
+        lines = _prune_supplied_by_posture(lines, posture, changes)
+
+    def ask(knob: CuratedKnob, current: str, source: str) -> Optional[str]:
+        if prompter is not None:
+            return prompter(knob, current, source)
+        return _ask_curated(
+            knob,
+            current,
+            source,
+            baseline=baseline_value(knob, profile=posture),
+        )
 
     for knob in CURATED_KNOBS:
         # The file wins: it is what the gateway will load, and it is what this
@@ -942,15 +1067,14 @@ def run_config_wizard(
         if from_file:
             current, source = from_file, runtime_scope.SOURCE_ENV
         else:
-            resolved = runtime_scope.resolve_setting(knob.name, knob.default)
-            current, source = resolved.value or "", resolved.source
-        answer = (prompter or _ask_curated)(knob, current, source)
+            current, source = _current_under_posture(knob, posture)
+        answer = ask(knob, current, source)
         if answer is None:
             continue
         answer = answer.strip()
         if answer == current:
             continue
-        if answer == baseline_value(knob):
+        if answer == baseline_value(knob, profile=posture):
             lines, removed = _remove_env_lines(lines, knob.name)
             if removed:
                 changes.append(f"{knob.name} -> back to the baseline (removed)")
