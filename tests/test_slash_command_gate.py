@@ -137,6 +137,17 @@ class TestTheOtherGatesSurvive:
         assert a.handle_message.call_count == 1
 
     @pytest.mark.asyncio
+    async def test_a_model_command_records_its_initiator_under_the_session(
+        self, mock_platform_config, monkeypatch
+    ):
+        """The picker hooks carry no sender; the inbound message records it
+        against the host's session key so another topic cannot overwrite it."""
+        a = _build(mock_platform_config, monkeypatch)
+        a._session_key_for_event = lambda event: "conv-a"
+        await a._handle_message(_stream_msg("/model", sender_id=42))
+        assert a._picker_initiators.get("1\x00conv-a") == "42"
+
+    @pytest.mark.asyncio
     async def test_blocked_dm_cannot_run_a_plugin_command(
         self, mock_platform_config, monkeypatch
     ):

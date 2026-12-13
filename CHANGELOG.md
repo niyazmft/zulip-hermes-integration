@@ -29,10 +29,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   attachment fetching is capped per message and in total bytes.
 - **Audit rotation keeps the name it prunes**, so rotated files no longer accumulate
   forever; same-second rotations no longer overwrite each other.
-- **Hardening:** state-file denylist entries, refused-upload audit reason tokens, picker
-  initiator fallback across DM session rotation, Markdown-safe command arguments,
-  profile-aware approval-authority fallback, user-lookup operand validation, and
-  `BotWorkspace` containment via `Path.relative_to`.
+- **Hardening:** state-file denylist entries, refused-upload audit reason tokens,
+  session-keyed picker initiators (so a second `/model` in another topic cannot bind
+  the first picker to the wrong user, and DM session rotation still resolves), Markdown-
+  safe command arguments, profile-aware approval-authority fallback, user-lookup operand
+  validation, and `BotWorkspace` containment via `Path.relative_to`.
 
 ## [1.16.0] - 2026-12-13
 

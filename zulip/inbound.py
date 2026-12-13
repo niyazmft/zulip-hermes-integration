@@ -575,6 +575,7 @@ async def handle_message(adapter: Any, message: dict) -> None:
             return
 
     # --- Command interception (before AI dispatch) ---
+    picker_command = False
     if is_command(content):
         sender_email = message.get("sender_email", "")
         # Determine chat_id early for command replies
@@ -598,11 +599,10 @@ async def handle_message(adapter: Any, message: dict) -> None:
             return
 
         # A bare picker-bearing command is about to make the host render a form,
-        # and the picker hooks carry no sender — so capture who asked while the
-        # identity is still on the message (#192, #193).
+        # and the picker hooks carry no sender. The initiator is recorded after
+        # the event is built, where the host's session key exists (#192, #193).
         command_verb = content.strip().lower()
-        if command_verb in ("/model", "/reasoning", "/fast"):
-            adapter.note_picker_initiator(cmd_chat_id, message.get("sender_id"))
+        picker_command = command_verb in ("/model", "/reasoning", "/fast")
 
         # /continue and /topic-sessions (stable topic sessions): manual
         # re-bind, and the read-only listing of this topic's sessions.
@@ -829,6 +829,17 @@ async def handle_message(adapter: Any, message: dict) -> None:
     # clause ``metadata``). Route identity is re-derived from the source
     # (``outbound.route_metadata``), which is serialized across admission.
     setattr(event, "_zulip_meta", extra_meta)
+
+    # The picker hooks carry no sender, so record who asked here -- after the
+    # event exists and before dispatch. Keying by the session as well as the
+    # chat is what stops a second `/model` in another topic of the same stream
+    # from overwriting this requester before the host renders the form.
+    if picker_command:
+        adapter.note_picker_initiator(
+            str(source.chat_id),
+            message.get("sender_id"),
+            session_key=adapter._session_key_for_event(event) or "",
+        )
 
     # --- Inbound uploads (issue #271) ---
     #

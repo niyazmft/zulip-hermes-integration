@@ -334,6 +334,31 @@ async def test_the_hook_posts_a_widget_and_remembers_the_picker(adapter):
 
 
 @pytest.mark.asyncio
+async def test_two_topics_do_not_overwrite_each_others_initiator(adapter):
+    """A per-chat key let topic B's /model bind topic A's picker to B."""
+    adapter.note_picker_initiator("573423", 9, session_key="topic-a")
+    adapter.note_picker_initiator("573423", 4242, session_key="topic-b")
+
+    providers = [_provider("alpha", 3)]
+    for session in ("topic-a", "topic-b"):
+        result = await adapter.send_model_picker(
+            chat_id="573423",
+            providers=providers,
+            current_model="alpha-model-0",
+            current_provider="alpha",
+            session_key=session,
+            on_model_selected=AsyncMock(return_value=""),
+            metadata={"thread_id": session},
+        )
+        assert result.success
+
+    states = list(adapter._model_pickers._pickers.values())
+    by_session = {state.session_key: state for state in states}
+    assert by_session["topic-a"].initiator == "9"
+    assert by_session["topic-b"].initiator == "4242"
+
+
+@pytest.mark.asyncio
 async def test_only_the_initiator_can_drive_the_picker(adapter):
     state = await _open(adapter)
     before = len(adapter.client._client.sent)

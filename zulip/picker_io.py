@@ -32,6 +32,43 @@ from .zulip_client import parse_target as _parse_target
 
 logger = logging.getLogger(__name__)
 
+#: Bound on unconsumed initiators. A command that never renders a picker
+#: (host error, client fallback) would otherwise leave one entry behind; the
+#: old per-chat map was bounded by the number of chats, and the per-session
+#: key needs its own cap.
+MAX_PICKER_INITIATORS = 128
+
+
+def _initiator_key(chat_id: Any, session_key: Any = "") -> str:
+    """Key one initiator by chat *and* session when the host supplies one.
+
+    A stream's chat id is the same across its topics, so a per-chat key let a
+    second ``/model`` in another topic overwrite the first requester before
+    the host rendered the first picker. The session key is what distinguishes
+    those topics; when it is absent the old per-chat key is used unchanged.
+    """
+    chat = str(chat_id)
+    session = str(session_key or "")
+    return f"{chat}\x00{session}" if session else chat
+
+
+def _pop_initiator(adapter: Any, chat_id: Any, session_key: Any = "") -> str:
+    """Consume the initiator for this chat/session, with safe fallbacks.
+
+    Exact (chat, session) first; then the legacy per-chat key (tests and hosts
+    that record no session); then the base chat id for a rotated DM session
+    (``dm:…:session:N``), whose initiating message stored the base id.
+    """
+    store = adapter._picker_initiators
+    initiator = store.pop(_initiator_key(chat_id, session_key), "")
+    if not initiator:
+        initiator = store.pop(str(chat_id), "")
+    if not initiator:
+        base = str(chat_id).split(":session:", 1)[0]
+        if base != str(chat_id):
+            initiator = store.pop(base, "")
+    return initiator
+
 
 def providers_for_picker_available() -> bool:
     """Whether this host exposes the picker provider listing.
@@ -154,15 +191,7 @@ async def send_model_picker(
     # bare ``/model`` message passed through inbound (``note_picker_initiator``).
     # When nothing was recorded the first click binds it instead — still one
     # owner, still single-use, and never worse than an open form.
-    initiator = adapter._picker_initiators.pop(str(chat_id), "")
-    if not initiator:
-        # DM sessions rotate to ``dm:<ids>:session:<n>`` after the configured
-        # turn limit, while the initiating message stores the base id. Without
-        # this fallback the rotated picker has no owner and binds to the first
-        # clicker -- in a group DM, any member.
-        base = str(chat_id).split(":session:", 1)[0]
-        if base != str(chat_id):
-            initiator = adapter._picker_initiators.pop(base, "")
+    initiator = _pop_initiator(adapter, chat_id, session_key)
     topic = None
     try:
         target = _parse_target(chat_id)
@@ -215,7 +244,7 @@ async def send_choice_picker(
         topic = None
     state = adapter._choice_pickers.open(
         chat_id=chat_id,
-        initiator=adapter._picker_initiators.pop(str(chat_id), ""),
+        initiator=_pop_initiator(adapter, chat_id, session_key),
         title=str(title or ""),
         choices=list(choices),
         session_key=str(session_key or ""),
@@ -301,16 +330,23 @@ async def _handle_choice_reply(
     return True
 
 
-def note_picker_initiator(adapter: Any, chat_id: str, sender_id: Any) -> None:
+def note_picker_initiator(
+    adapter: Any, chat_id: str, sender_id: Any, session_key: str = ""
+) -> None:
     """Remember who asked for a picker the host is about to render.
 
-    The ``send_model_picker`` hook receives the chat and the providers but no
-    sender, so the identity is captured where it does exist — on the inbound
-    ``/model`` message — and consumed here. Bounded: one entry per chat, and
-    an entry nobody consumes is overwritten by the next request.
+    The picker hooks receive the chat and the providers but no sender, so the
+    identity is captured where it does exist — on the inbound ``/model`` (or
+    ``/reasoning`` / ``/fast``) message — and consumed here. The session key
+    separates topics in one stream and rotated DM sessions; without it the
+    entry is keyed by chat alone, as before. Bounded: an entry nobody consumes
+    is evicted once :data:`MAX_PICKER_INITIATORS` accumulate.
     """
     if chat_id and sender_id not in (None, ""):
-        adapter._picker_initiators[str(chat_id)] = str(sender_id)
+        store = adapter._picker_initiators
+        store[_initiator_key(chat_id, session_key)] = str(sender_id)
+        while len(store) > MAX_PICKER_INITIATORS:
+            store.pop(next(iter(store)))
 
 
 async def handle_model_picker_reply(
