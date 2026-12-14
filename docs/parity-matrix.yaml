@@ -21,7 +21,7 @@ keyed_off: merge-state-on-main
 hermes_repo: zulip-hermes-integration
 sister_repo: openclaw-zulip-bridge
 statuses: [both, sister-only, hermes-only]
-last_reviewed: "2026-09-30"
+last_reviewed: "2026-12-14"
 
 # Capability matrix ------------------------------------------------------------
 # `refs.hermes` / `refs.sister` point at the issue or file that proves the
@@ -115,90 +115,95 @@ capabilities:
 
   - id: group-dm-recipients
     title: Group DM replies reach every recipient, not just the sender
-    status: hermes-only
+    status: both
     refs:
-      hermes: "#154"
-    notes: >-
-      Landed here in #169 from a fork; sibling parity is not yet verified.
-      Reclassify to `both` only after a sibling-side check.
+      hermes: "zulip/zulip_client.py, zulip/adapter.py"
+      sister: "src/zulip/dm-recipients.ts, src/zulip/monitor.ts"
+    notes: "Verified on `main` in both repos."
 
   # --- sister-only: merged in the sibling (or a tracked fork), not here -------
   - id: delivery-outcome-audit
     title: Audit delivery outcomes (delivered / skipped+reason / empty / dispatched)
-    status: sister-only
+    status: both
     refs:
-      hermes: "#145"
+      hermes: "zulip/audit_logger.py"
+      sister: "src/zulip/outbound-audit.ts, src/zulip/monitor.ts"
+    notes: "Landed here in #145/#186."
 
   - id: host-compat-ci-gates
     title: Host-compat and outbound-payload CI gates
-    status: sister-only
+    status: both
     refs:
-      hermes: "#141"
-      sister: "scripts/check-compat.js"
-    notes: "Sibling also runs check:tier2, ClawScan and npm-audit/gitleaks gates."
+      hermes: "scripts/check_compat.py"
+      sister: "scripts/check-compat.js, test/tier2/"
+    notes: >-
+      Sibling also runs check:tier2, ClawScan and npm-audit/gitleaks gates.
+      This repo has no separate outbound-payload job.
 
   - id: security-md
     title: SECURITY.md threat model (credential handling, explicit non-guarantees)
-    status: sister-only
+    status: both
     refs:
-      hermes: "#142"
+      hermes: "SECURITY.md"
       sister: "SECURITY.md"
 
   - id: history-aware-context
     title: History-aware context — answer from bounded stream / topic history
-    status: sister-only
+    status: both
     refs:
-      hermes: "#148"
+      hermes: "zulip/history.py, zulip/adapter.py"
       sister: "src/zulip/history-context.ts"
 
   - id: reaction-triggers
     title: In-channel action triggers — a reaction on the bot's message means "go"
-    status: sister-only
+    status: both
     refs:
-      hermes: "#149"
+      hermes: "zulip/reaction_triggers.py, zulip/inbound.py"
       sister: "src/zulip/reaction-triggers.ts"
 
   - id: actionable-refs
     title: Actionable refs — validated clickable PR / commit / CI links
-    status: sister-only
+    status: both
     refs:
-      hermes: "#150"
+      hermes: "zulip/refs.py, zulip/outbound.py"
       sister: "src/zulip/refs.ts"
 
   - id: per-session-queue
     title: Per-session message queue
-    status: sister-only
+    status: both
     refs:
-      hermes: "#151"
+      hermes: "zulip/session_queue.py"
       sister: "src/zulip/session-queue.ts"
 
   - id: inbound-hygiene
     title: Inbound hygiene — strip reasoning blocks, cache display names, drop own messages
-    status: sister-only
+    status: hermes-only
     refs:
-      hermes: "#152"
-    notes: "Filed from a fork."
+      hermes: "zulip/text_utils.py, zulip/display_names.py, zulip/inbound.py"
+    notes: >-
+      The sibling only drops its own messages; it has no reasoning-block strip
+      and no display-name cache.
 
   - id: soft-gate-observe
     title: Soft gate + observe group — watch a stream without replying to everything
-    status: sister-only
+    status: both
     refs:
-      hermes: "#153"
-    notes: "Filed from a fork."
+      hermes: "zulip/settings.py, zulip/adapter.py"
+      sister: "src/zulip/policy.ts"
 
   - id: sticky-topic-engagement
     title: Sticky topic engagement — keep responding after a mention until the TTL
-    status: sister-only
+    status: both
     refs:
-      hermes: "#155"
-    notes: "Filed from a fork."
+      hermes: "zulip/engagement.py"
+      sister: "src/zulip/engagement.ts"
 
   - id: profile-scoped-state
     title: Settings and state scoped to the Hermes profile under multiplexing
-    status: sister-only
+    status: hermes-only
     refs:
-      hermes: "#156"
-    notes: "Filed from a fork."
+      hermes: "zulip/runtime_scope.py"
+    notes: "The sibling has no Hermes profiles by design."
 
   - id: session-archive-repair
     title: Session archive repair for hosts without hard links
@@ -244,26 +249,30 @@ capabilities:
 
   - id: admin-actions
     title: Admin actions (/streams, /user, /pin, /unpin)
-    status: hermes-only
+    status: sister-only
     refs:
-      hermes: "zulip/platform_api.py, zulip/commands.py"
       sister: "src/actions-admin.ts"
     notes: >-
-      The sibling exposes a different action set (create / rename stream, member
-      info) behind `enableAdminActions` (default false); the /streams /user /pin
-      /unpin command surface is Hermes-only and has no stream CRUD.
+      The sibling executes stream create/edit/delete and member info behind
+      `enableAdminActions` (default false). Here `/streams`, `/user`, `/pin` and
+      `/unpin` delegate to the agent as prompts, and there is no stream CRUD.
 
   - id: per-topic-sessions
     title: Per-topic conversation sessions
-    status: hermes-only
+    status: both
     refs:
-      hermes: "zulip/adapter.py#_topic_sessions_enabled"
+      hermes: "zulip/settings.py#topic_sessions_enabled"
+      sister: "src/zulip/monitor.ts"
+    notes: >-
+      The sibling always uses the topic as the thread key; here it is opt-in via
+      `ZULIP_TOPIC_SESSIONS`.
 
   - id: stream-overrides
     title: Per-stream chatmode overrides (ZULIP_STREAM_OVERRIDES)
-    status: hermes-only
+    status: both
     refs:
-      hermes: "zulip/adapter.py#_resolve_stream_overrides"
+      hermes: "zulip/settings.py, zulip/adapter.py"
+      sister: "src/zulip/stream-overrides.ts"
 
   - id: standalone-cron-delivery
     title: Out-of-process cron delivery (standalone_sender_fn)

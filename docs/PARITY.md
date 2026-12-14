@@ -58,27 +58,34 @@ and the note says so. Verify on the sibling side before claiming `both`.
 | DM / group / chatmode traffic policy | `both` | `policy.py` | `policy.ts` |
 | Emoji reaction status indicators | `both` | `reactions.py` | `reactions.ts` |
 | Per-sender sliding-window rate limit | `both` | `rate_limiter.py` | `rate_limit_exceeded` |
-| Group DM replies reach every recipient | `hermes-only` | `#154` | *unverified* |
-| Audit delivery outcomes (`delivered` / `skipped+reason` / `empty` / `dispatched`) | `sister-only` | `#145` | `audit-logger.ts` |
-| Host-compat and outbound-payload CI gates | `sister-only` | `#141` | `check-compat.js` |
-| `SECURITY.md` threat model | `sister-only` | `#142` | `SECURITY.md` |
-| History-aware context | `sister-only` | `#148` | `history-context.ts` |
-| In-channel reaction triggers | `sister-only` | `#149` | `reaction-triggers.ts` |
-| Actionable refs (validated clickable links) | `sister-only` | `#150` | `refs.ts` |
-| Per-session message queue | `sister-only` | `#151` | `session-queue.ts` |
-| Inbound hygiene (strip reasoning, cache names, drop own messages) | `sister-only` | `#152` | — |
-| Soft gate + observe group | `sister-only` | `#153` | — |
-| Sticky topic engagement | `sister-only` | `#155` | — |
-| Settings / state scoped to the Hermes profile | `sister-only` | `#156` | — |
+| Group DM replies reach every recipient | `both` | `zulip_client.py`, `adapter.py` | `dm-recipients.ts`, `monitor.ts` |
+| Audit delivery outcomes (`delivered` / `skipped+reason` / `empty` / `dispatched`) | `both` | `audit_logger.py` | `outbound-audit.ts`, `monitor.ts` |
+| Host-compat and outbound-payload CI gates | `both` | `check_compat.py` | `check-compat.js`, `test/tier2/` |
+| `SECURITY.md` threat model | `both` | `SECURITY.md` | `SECURITY.md` |
+| History-aware context | `both` | `history.py`, `adapter.py` | `history-context.ts` |
+| In-channel reaction triggers | `both` | `reaction_triggers.py`, `inbound.py` | `reaction-triggers.ts` |
+| Actionable refs (validated clickable links) | `both` | `refs.py`, `outbound.py` | `refs.ts` |
+| Per-session message queue | `both` | `session_queue.py` | `session-queue.ts` |
+| Inbound hygiene (strip reasoning, cache names, drop own messages) | `hermes-only` | `text_utils.py`, `display_names.py`, `inbound.py` | — |
+| Soft gate + observe group | `both` | `settings.py`, `adapter.py` | `policy.ts` |
+| Sticky topic engagement | `both` | `engagement.py` | `engagement.ts` |
+| Settings / state scoped to the Hermes profile | `hermes-only` | `runtime_scope.py` | — |
 | Session archive repair for hosts without hard links | `sister-only` | — | `session-archive-repair.ts` |
 | Native exec-approval buttons via the `zform` widget | `hermes-only` | `#131` | — |
 | Approval-outcome audit + fail-closed refusal line (`ZULIP_APPROVAL_ON_TIMEOUT`) | `hermes-only` | `#222` | — |
 | Owner-only exec approvals (`ZULIP_APPROVAL_AUTHORITY`) | `hermes-only` | `#228` | — |
-| Admin actions (`/streams`, `/user`, `/pin`, `/unpin`) | `hermes-only` | `platform_api.py`, `commands.py` | *different action set; no stream CRUD* |
-| Per-topic conversation sessions | `hermes-only` | `_topic_sessions_enabled` | — |
-| Per-stream chatmode overrides (`ZULIP_STREAM_OVERRIDES`) | `hermes-only` | `_resolve_stream_overrides` | — |
+| Admin actions (`/streams`, `/user`, `/pin`, `/unpin`) | `sister-only` | — | `actions-admin.ts` |
+| Per-topic conversation sessions | `both` | `topic_sessions_enabled` | `monitor.ts` |
+| Per-stream chatmode overrides (`ZULIP_STREAM_OVERRIDES`) | `both` | `settings.py`, `adapter.py` | `stream-overrides.ts` |
 | Out-of-process cron delivery (`standalone_sender_fn`) | `hermes-only` | `_standalone_send` | — |
 | Self-updater with `checksums.txt` integrity manifest | `hermes-only` | `updater.py` | — |
+
+Two divergences worth naming:
+
+- **Per-topic sessions:** the sibling always uses the topic as the thread key;
+  here it is opt-in via `ZULIP_TOPIC_SESSIONS`.
+- **CI gates:** both repos have a host-compat gate, but this repo has no separate
+  outbound-payload job.
 
 ### Config keys
 
@@ -99,18 +106,18 @@ carried explicitly: `ZULIP_ALLOWED_USERS → allowFrom`, and the nested
 
 ## Drift summary
 
-At the last review (`last_reviewed: 2026-09-30`):
+At the last review (`last_reviewed: 2026-12-14`):
 
-- **Sister-only (27 items):** the sibling/fork feature wave is well ahead on
-  observability and inbound intelligence — delivery-outcome auditing (#145),
-  history-aware context (#148), reaction triggers (#149), actionable refs (#150),
-  per-session queue (#151), inbound hygiene (#152), soft gate (#153), sticky
-  engagement (#155), profile-scoped state (#156) — plus the CI/security
-  scaffolding (#141, #142) and session archive repair.
-- **Hermes-only (14 items):** the interactive and operational surface — exec
-  approval buttons, admin commands, per-topic sessions, stream overrides,
-  standalone cron delivery, the self-updater — plus a small set of config knobs
-  and the group-DM fix pending sibling verification.
+- **Both (23 items):** the two runtimes share the delivery, policy and
+  observability surface, including delivery-outcome auditing (#145),
+  history-aware context (#148), reaction triggers (#149), actionable refs
+  (#150), the per-session queue (#151), soft gate (#153), sticky engagement
+  (#155), stream overrides, per-topic sessions and the group-DM fix.
+- **Sister-only (2 items):** stream CRUD admin actions (`actions-admin.ts`) and
+  session archive repair for hosts without hard links.
+- **Hermes-only (7 items):** inbound hygiene, profile-scoped state, the
+  interactive/operational surface (exec-approval buttons, approval-outcome
+  audit, owner-only approvals, standalone cron delivery) and the self-updater.
 
 ---
 
@@ -341,7 +348,8 @@ Event catalogue (shared names first):
 Issue #140's refinement listed a "Sister-only" seed set (#136, #137, #138, #139,
 #145, #148–#156). Four of those (#136 secret guard, #137 HTTPS, #138 denylist,
 #139 activity trace) have since **merged here** (#171, #172, #173), and #154
-(group DM recipients) merged here in #169. Because the matrix keys off merge
-state on `main`, they are classified `both` / `hermes-only` above rather than
-`sister-only` — precisely the drift detection the issue asked for. The remaining
-items keep the issue's `sister-only` classification.
+(group DM recipients) merged here in #169. The 2026-12-14 review reconciled the
+rest: all but session archive repair are now `both`, `hermes-only` (inbound
+hygiene, profile-scoped state) or sister-only stream CRUD. Because the matrix
+keys off merge state on `main`, those reclassifications are the drift detection
+the issue asked for, not a silent rewrite.

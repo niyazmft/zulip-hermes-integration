@@ -14,6 +14,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Existing installs may keep the files on disk after an update; nothing imports
   them.
 
+### Changed
+- **Parity matrix reconciled with the sibling after Phases 2/3 (#326).**
+  Fifteen status corrections, notes for the per-topic-session and CI-gate
+  divergences, `last_reviewed` bumped to 2026-12-14, and new guards that fail
+  when the review is older than six months or the capability set changes
+  silently.
+
 ### Fixed
 - **An oversized `ZULIP_STREAM_OVERRIDES` no longer raises `UnboundLocalError`.**
   The size guard called a helper defined below it; the defensive “ignore the
