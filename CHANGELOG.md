@@ -25,6 +25,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`Optional`, `Any`).
 
 ### Security
+- **Reaction triggers now follow `ZULIP_APPROVAL_AUTHORITY` (#332).** Under
+  `owner` (and the recommended profile), only the bot owner's reaction may fire
+  a configured trigger; a coworker's is ignored and audited, and an unresolved
+  owner fails closed. The default `anyone` posture is unchanged.
 - **The stable-topic registry is bounded and pre-resolution is gated (#331).**
   `live_holders` is capped at 5000 session-less rows per account, with the
   oldest evicted first; rows that own a gateway session are never evicted.

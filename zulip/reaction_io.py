@@ -110,6 +110,35 @@ async def handle_reaction_event(adapter: Any, event: dict) -> None:
             )
             return
 
+        allowed, reason = adapter.reaction_authorization(user_email)
+        if not allowed:
+            if reason == "no_owner":
+                logger.warning(
+                    "zulip reaction trigger dropped: owner-only authority is "
+                    "set but the bot owner could not be resolved [msg=%s emoji=%s]",
+                    mask_pii(matched.message_id),
+                    matched.emoji,
+                )
+            else:
+                logger.info(
+                    "zulip reaction trigger ignored: reactor is not the bot "
+                    "owner [msg=%s emoji=%s sender=%s]",
+                    mask_pii(matched.message_id),
+                    matched.emoji,
+                    mask_pii(user_email),
+                )
+            await adapter._audit_logger.log_event(
+                "reaction_trigger_dropped",
+                {
+                    "message_id": matched.message_id,
+                    "emoji": matched.emoji,
+                    "user_id": matched.user_id,
+                    "sender_id": user_email,
+                    "reason": reason,
+                },
+            )
+            return
+
         target = await fetch_message(adapter, matched.message_id)
         if not is_eligible_target_message(
             target,

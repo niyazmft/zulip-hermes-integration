@@ -1824,6 +1824,30 @@ class ZulipAdapter(BasePlatformAdapter):
         """
         return self._resolved_bot_owner_email or self._policy.owner_email
 
+    def reaction_authorization(self, user_email: str) -> tuple[bool, str]:
+        """Whether ``user_email`` may fire a reaction trigger (#332).
+
+        A reaction dispatches an instruction as the reacting human, so in a
+        shared topic a reader could continue work the requester did not
+        confirm. The trigger follows the exec-approval posture: ``anyone``
+        (the default) keeps the historical behaviour; ``owner`` restricts it
+        to the address #214 resolves, and fails closed when none resolves.
+
+        Owned here rather than in ``reaction_io`` (L1) because it needs the
+        settings/approval resolver; the I/O module stays dependency-light.
+        """
+        if (
+            approval_outcomes.current_authority()
+            != approval_outcomes.APPROVAL_AUTHORITY_OWNER
+        ):
+            return True, ""
+        owner = str(self.bot_owner_address() or "").strip().lower()
+        if not owner:
+            return False, "no_owner"
+        if str(user_email or "").strip().lower() == owner:
+            return True, ""
+        return False, "not_owner"
+
     def report_approval_authority(self) -> None:
         """Say at startup what the approval authority resolved to (#228).
 
