@@ -74,7 +74,7 @@ and the note says so. Verify on the sibling side before claiming `both`.
 | Native exec-approval buttons via the `zform` widget | `hermes-only` | `#131` | — |
 | Approval-outcome audit + fail-closed refusal line (`ZULIP_APPROVAL_ON_TIMEOUT`) | `hermes-only` | `#222` | — |
 | Owner-only exec approvals (`ZULIP_APPROVAL_AUTHORITY`) | `hermes-only` | `#228` | — |
-| Admin actions (`/streams`, `/user`, `/pin`, `/unpin`) | `hermes-only` | `admin_actions.py` | *different action set* |
+| Admin actions (`/streams`, `/user`, `/pin`, `/unpin`) | `hermes-only` | `platform_api.py`, `commands.py` | *different action set; no stream CRUD* |
 | Per-topic conversation sessions | `hermes-only` | `_topic_sessions_enabled` | — |
 | Per-stream chatmode overrides (`ZULIP_STREAM_OVERRIDES`) | `hermes-only` | `_resolve_stream_overrides` | — |
 | Out-of-process cron delivery (`standalone_sender_fn`) | `hermes-only` | `_standalone_send` | — |

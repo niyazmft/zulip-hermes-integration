@@ -246,12 +246,12 @@ capabilities:
     title: Admin actions (/streams, /user, /pin, /unpin)
     status: hermes-only
     refs:
-      hermes: "zulip/admin_actions.py"
+      hermes: "zulip/platform_api.py, zulip/commands.py"
       sister: "src/actions-admin.ts"
     notes: >-
       The sibling exposes a different action set (create / rename stream, member
       info) behind `enableAdminActions` (default false); the /streams /user /pin
-      /unpin command surface is Hermes-only.
+      /unpin command surface is Hermes-only and has no stream CRUD.
 
   - id: per-topic-sessions
     title: Per-topic conversation sessions

@@ -36,13 +36,13 @@ PKG_DIR = pathlib.Path(__file__).resolve().parent.parent / "zulip"
 LAYERS: dict[int, tuple[str, ...]] = {
     0: (
         "conversations", "dedupe_store", "display_names",
-        "fallback_reader", "logger", "queue_manager", "rate_limiter",
+        "logger", "queue_manager", "rate_limiter",
         "reaction_triggers", "recovery", "refs", "runtime_scope",
         "session_queue", "text_utils", "topic_lock", "updater", "version", "workspace",
         "zulip_client",
     ),
     1: (
-        "activity_trace", "admin_actions", "audit_logger",
+        "activity_trace", "audit_logger",
         "commands", "history", "model_picker", "policy", "probe", "prompt",
         "reactions",
         # reaction_io (#309) imports reaction_triggers (L0) and logger (L0).
