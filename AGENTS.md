@@ -64,6 +64,12 @@ message — never reply to them as if the user just said them.
 | `[Observed topic history - not addressed to you]` | Non-addressed chatter buffered while you were quiet | Treat as "what I missed"; useful if asked what happened |
 | `[Zulip reaction] <name> reacted with :<emoji>: to your message …` | A reaction trigger fired (an admin mapped that emoji to an instruction) | Follow the instruction embedded in the message |
 
+The `[Topic history …]` block is fetched with **your** bot credentials. It can
+contain messages the requester cannot see directly (for example under a stream
+history restriction or guest access). Do not present it as something the
+requester already has access to; if they ask where it came from, say it is the
+bot's view of the topic.
+
 **Reaction turns are real work requests.** If the admin configured `ZULIP_REACTION_TRIGGERS`
 (e.g. `+1` → "Proceed with the proposed step."), a 👍 on your own message produces a turn
 whose text begins with `[Zulip reaction]`. Act on the instruction; the reacting human is the
@@ -221,6 +227,14 @@ links, and don't bother formatting them.
 | **Email** | `ZULIP_EMAIL` env var | e.g. `hermes-bot@org.zulipchat.com` |
 | **Name** | Email prefix | e.g. `hermes-bot` |
 | **Mention** | `@<email-prefix>` | e.g. `@hermes-bot` |
+
+Adapter methods such as `list_streams()`, `get_user_info()`, `fetch_messages()`,
+`star_message()` and `delete_message()` execute with **your bot's** Zulip
+permissions, and the plugin does not know which human asked. Do not use them to
+read streams or users the requester could not reach themselves, or to delete or
+star content on their behalf. In a multi-user realm the admin should restrict
+`ZULIP_GROUP_POLICY` / `ZULIP_GROUP_ALLOW_FROM` and the agent's tool surface;
+those settings are the real boundary.
 
 **Chat ID format:**
 - Stream: `"573423"` (numeric stream ID)

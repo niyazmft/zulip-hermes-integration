@@ -443,6 +443,31 @@ These are the limits a reader must not assume away:
    not shared across processes or profiles (`zulip/rate_limiter.py`).
 7. **The plugin is not a sandbox for the agent's tools, filesystem, network, or
    memory.** Those are the gateway's and operator's responsibility.
+8. **History harvest is limited by the bot's stream access, not the requester's.**
+   With `ZULIP_HISTORY_MODE=on-demand` (or `always`), the plugin fetches recent
+   topic history with the **bot's** credentials and quotes it into the agent's
+   prompt (`zulip/history_fetch.py::fetch_stream_history`,
+   `zulip/history_fetch.py::harvest_history_block`). A user who may trigger the
+   bot but may not read those messages directly — for example under a realm
+   stream-history restriction, or as a guest — can ask "what did we discuss?"
+   and receive them in the bot's reply. The plugin has no per-message "can this
+   requester see it?" API and cannot enforce one. Mitigations are operator
+   policy: set `ZULIP_HISTORY_MODE=off`, or restrict who may trigger the bot
+   with `ZULIP_GROUP_POLICY=allowlist` + `ZULIP_GROUP_ALLOW_FROM`; the message
+   limits (`ZULIP_HISTORY_MAX_MESSAGES`, `ZULIP_HISTORY_WINDOW_HOURS`) bound
+   volume, not visibility.
+9. **Platform read/write helpers run as the bot (confused deputy).**
+   `fetch_messages`, `search_messages`, `list_streams`, `get_user_info`,
+   `star_message` and `delete_message` (`zulip/platform_api.py`,
+   `zulip/adapter.py`) call the Zulip API with the bot's permissions. Tool calls
+   carry no requester identity, so any user who can trigger the agent can ask it
+   to use the bot's access — reading streams the requester is not in,
+   enumerating users, or deleting/starring content the bot may act on. The
+   gateway's tool policy is the only boundary; the plugin cannot bind these
+   calls to the Zulip sender. In a multi-user realm, restrict who can trigger
+   the bot (`ZULIP_GROUP_POLICY=allowlist` + `ZULIP_GROUP_ALLOW_FROM`) and
+   restrict the agent's tool surface; do not treat bot credentials as a
+   per-requester authorization model.
 
 ---
 
