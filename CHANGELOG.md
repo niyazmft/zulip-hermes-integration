@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.16.2] - 2026-12-14
+
+1.16.1 removed two modules that no code imported, but an updater only replaces
+the files in the new manifest — existing installs kept the old copies on disk.
+This patch removes them from those installs and teaches the updater to prune
+retired files from now on.
+
+### Highlights
+- **Upgrades now leave a clean tree:** the updater removes retired modules after a successful update, and the plugin removes any still present on its first start — only the explicitly retired file names, only regular files, never a symlink, a custom module or a user file. ([#335](https://github.com/niyazmft/zulip-hermes-integration/issues/335))
+
+### Fixed
+- **`admin_actions.py` and `fallback_reader.py` are pruned from existing
+  installs.** `zulip/updater.py` gains `prune_retired_files()`, called after a
+  verified update and from `register()` on process start. It deletes only the
+  names in `RETIRED_FILES`, skips symlinks and non-regular files, and logs a
+  best-effort failure without failing the update or the gateway.
+- **Orphaned bytecode for a retired module is removed too**, so an updated tree
+  does not look as if the module still exists.
+
+### Internal
+- **Pruning is covered by tests:** successful update, aborted update, idempotence,
+  symlink refusal, orphaned `.pyc` removal, and the `register()` call site.
+
 ## [1.16.1] - 2026-12-14
 
 A security-hardening release. It closes the remaining credential exfiltration paths around

@@ -17,6 +17,7 @@ import logging
 import os
 import shutil
 import ssl
+import stat
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -60,6 +61,56 @@ _SANITIZED_ERRORS: dict[str, str] = {
 def _sanitize_error(key: str) -> str:
     """Return a sanitized error message without internal details."""
     return _SANITIZED_ERRORS.get(key, _SANITIZED_ERRORS["unknown"])
+
+
+#: Modules this project once shipped and no longer does. They leave
+#: ``PLUGIN_FILES`` and ``checksums.txt`` in the release that removes them, but
+#: an updater only replaces the files named in the new manifest -- it never
+#: deletes. Existing installs therefore keep the old copies on disk. This list
+#: is the explicit, minimal record of what to remove; only these names in the
+#: plugin directory are touched, never a recursive sweep or a user file.
+RETIRED_FILES = ("admin_actions.py", "fallback_reader.py")
+
+
+def prune_retired_files(plugin_dir: str | Path) -> list[str]:
+    """Delete retired plugin modules left behind by an update.
+
+    Safety properties, in order of importance:
+
+    * only direct children whose **name** is in :data:`RETIRED_FILES`;
+    * only regular files -- ``lstat`` means a symlink is skipped, never followed;
+    * best-effort: a missing file is normal, and any filesystem error is logged
+      and ignored so cleanup can never fail an otherwise successful update or a
+      gateway start.
+
+    Returns the names actually removed. Idempotent.
+    """
+    root = Path(plugin_dir)
+    removed: list[str] = []
+    for name in RETIRED_FILES:
+        path = root / name
+        try:
+            if not stat.S_ISREG(path.lstat().st_mode):
+                continue
+            path.unlink()
+            removed.append(name)
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            logger.warning("could not remove retired plugin file [%s]: %s", name, e)
+    if removed:
+        logger.info("removed retired plugin file(s): %s", ", ".join(removed))
+    # Orphaned bytecode cannot be imported without its source, but cleaning it
+    # keeps an updated tree from looking as if the module still exists.
+    pycache = root / "__pycache__"
+    for name in RETIRED_FILES:
+        stem = Path(name).stem
+        for pyc in pycache.glob(f"{stem}.*.pyc"):
+            try:
+                pyc.unlink()
+            except OSError:
+                pass
+    return removed
 
 
 def read_manifest(version_py: Path) -> tuple[Optional[str], Optional[str], list[str]]:
@@ -382,6 +433,10 @@ def perform_update(repo: str, plugin_dir: str, files: list[str]) -> tuple[bool, 
 
     if errors:
         return False, _sanitize_error("write_failed")
+
+    # Only after every file verified and replaced: an aborted update must not
+    # remove the old copy of a module the tree may still import.
+    prune_retired_files(plugin_path)
 
     return True, (
         f"Updated {len(replaced)} files to latest main branch.\n"

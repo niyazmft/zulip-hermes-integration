@@ -2173,6 +2173,19 @@ class ZulipAdapter(BasePlatformAdapter):
 
 def register(ctx):
     """Plugin entry point — called by the Hermes plugin system."""
+    # Clean up modules this project has retired (#335). The updater replaces
+    # only the files named by the new manifest, so an install that upgraded
+    # from an older release keeps the old copies on disk. Doing it here, once
+    # per process start, means the release that removes a module also removes
+    # it from existing installs -- without a recursive sweep and without
+    # touching anything not on the explicit retired list.
+    try:
+        from .updater import prune_retired_files
+
+        prune_retired_files(Path(__file__).resolve().parent)
+    except Exception:
+        logger.debug("zulip: retired-file cleanup skipped", exc_info=True)
+
     # Activity-trace tool checkpoints (epic #139 / #159).
     #
     # Registered ONLY when the trace is enabled: any registration flips
