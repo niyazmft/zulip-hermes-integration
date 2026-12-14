@@ -271,6 +271,79 @@ class TestHandleReactionEvent:
         assert sent["_reaction_trigger"] is True
 
     @pytest.mark.asyncio
+    async def test_owner_authority_allows_the_owner(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("ZULIP_APPROVAL_AUTHORITY", "owner")
+        monkeypatch.delenv("ZULIP_PROFILE", raising=False)
+        a = _build_adapter(monkeypatch, tmp_path, {"+1": "Proceed."})
+        a._bot_user_id = "42"
+        a._resolved_bot_owner_email = "owner@x.com"
+        a.client.get_raw_message.return_value = {
+            "result": "success",
+            "message": _bot_message(),
+        }
+        a.client.get_user_by_id.return_value = {
+            "result": "success",
+            "user": {"user_id": 9, "email": "owner@x.com", "full_name": "Owner"},
+        }
+
+        await a._handle_reaction_event(_reaction_event())
+
+        a._handle_message.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_owner_authority_refuses_a_coworker(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("ZULIP_APPROVAL_AUTHORITY", "owner")
+        monkeypatch.delenv("ZULIP_PROFILE", raising=False)
+        a = _build_adapter(monkeypatch, tmp_path, {"+1": "Proceed."})
+        a._bot_user_id = "42"
+        a._resolved_bot_owner_email = "owner@x.com"
+        a.client.get_raw_message.return_value = {
+            "result": "success",
+            "message": _bot_message(),
+        }
+        a.client.get_user_by_id.return_value = {
+            "result": "success",
+            "user": {"user_id": 9, "email": "coworker@x.com"},
+        }
+
+        await a._handle_reaction_event(_reaction_event())
+
+        a._handle_message.assert_not_awaited()
+        events = [c.args for c in a._audit_logger.log_event.await_args_list]
+        assert ("reaction_trigger_dropped", {
+            "message_id": "5",
+            "emoji": "+1",
+            "user_id": "9",
+            "sender_id": "coworker@x.com",
+            "reason": "not_owner",
+        }) in events
+
+    @pytest.mark.asyncio
+    async def test_owner_authority_fails_closed_without_an_owner(
+        self, monkeypatch, tmp_path
+    ):
+        monkeypatch.setenv("ZULIP_APPROVAL_AUTHORITY", "owner")
+        monkeypatch.delenv("ZULIP_PROFILE", raising=False)
+        a = _build_adapter(monkeypatch, tmp_path, {"+1": "Proceed."})
+        a._bot_user_id = "42"
+        a._resolved_bot_owner_email = ""
+        a._policy.owner_email = ""
+        a.client.get_raw_message.return_value = {
+            "result": "success",
+            "message": _bot_message(),
+        }
+        a.client.get_user_by_id.return_value = {
+            "result": "success",
+            "user": {"user_id": 9, "email": "owner@x.com"},
+        }
+
+        await a._handle_reaction_event(_reaction_event())
+
+        a._handle_message.assert_not_awaited()
+        events = [c.args[0] for c in a._audit_logger.log_event.await_args_list]
+        assert "reaction_trigger_dropped" in events
+
+    @pytest.mark.asyncio
     async def test_other_users_message_does_nothing_by_default(
         self, monkeypatch, tmp_path
     ):

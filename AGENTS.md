@@ -69,6 +69,10 @@ message — never reply to them as if the user just said them.
 whose text begins with `[Zulip reaction]`. Act on the instruction; the reacting human is the
 sender, so reply as you would to them.
 
+Under `ZULIP_APPROVAL_AUTHORITY=owner` (and the recommended profile), only the bot owner's
+reaction produces a turn. A coworker's reaction is ignored and audited, and if no owner can be
+resolved nobody may fire. Do not treat a reaction you never saw as a request.
+
 ---
 
 ## 🏓 Admin Commands (You Don't See These)

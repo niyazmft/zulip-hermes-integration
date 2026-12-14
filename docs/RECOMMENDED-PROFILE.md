@@ -33,7 +33,7 @@ before the bot is useful.
 | **Later access** | `zulip config` — effective-config view plus a curated wizard. The wizard asks the posture first and can switch it either way (`recommended` / `off`). | `zulip/cli.py::main`, `run_config_wizard`; `zulip/config.sh` |
 | **Trigger scope** | Every stream the bot is subscribed to, **mention-gated** | `ZULIP_CHATMODE=oncall` |
 | **Memory scope** | **Conversation-scoped** — a topic is remembered only once the bot was addressed in it | `zulip/history.py::AddressedTopicTracker` |
-| **Reaction triggers** | `+1` proceed · `repeat` / `arrows_counterclockwise` different approach · `test_tube` tests · `question` explain. Fireable by anyone who can already mention the bot. | `zulip/runtime_scope.py::RECOMMENDED_REACTION_TRIGGERS` |
+| **Reaction triggers** | `+1` proceed · `repeat` / `arrows_counterclockwise` different approach · `test_tube` tests · `question` explain. Fireable by the bot owner: the recommended profile also sets `ZULIP_APPROVAL_AUTHORITY=owner`, and reaction triggers follow it. With no owner resolvable, nobody may fire. | `zulip/runtime_scope.py::RECOMMENDED_REACTION_TRIGGERS` |
 | **Mechanism** | One gate, resolved as **explicit env > preset > built-in default** | `zulip/runtime_scope.py::resolve_setting` |
 
 **On by default:** activity trace, history context (`on-demand`), per-session

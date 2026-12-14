@@ -475,6 +475,25 @@ per-user one.
 Shared-topic engagement, group "observe" mode and self-message filtering are
 tracked in Issues #155, #153 and #152.
 
+### Reaction triggers — owner-only when approvals are owner-only
+
+A reaction trigger dispatches its instruction as the **reacting human**, so in a
+shared topic anyone who can see the bot's message and pass group policy could
+otherwise continue a proposal the requester did not confirm (`zulip/reaction_io.py`,
+`zulip/reaction_triggers.py`). The trigger follows the exec-approval posture:
+
+- `ZULIP_APPROVAL_AUTHORITY=anyone` — the default — keeps the historical
+  behaviour: any eligible reactor may fire a configured trigger (group policy and
+  the per-sender rate limit still apply).
+- `ZULIP_APPROVAL_AUTHORITY=owner` — including `ZULIP_PROFILE=recommended` —
+  restricts triggers to the address `#214` resolves as the bot owner. A
+  coworker's reaction is ignored and audited as `reaction_trigger_dropped` with
+  `reason=not_owner`; if no owner can be resolved, **nobody** may fire
+  (`reason=no_owner`), matching the exec-approval fail-closed rule.
+
+The reaction itself never grants shell/exec authority: exec approvals remain
+separately gated. This control is about who may confirm an agent instruction.
+
 ### Host-global scope is the operator's decision
 
 The plugin does not partition the host's memory, tools, or filesystem per Zulip
