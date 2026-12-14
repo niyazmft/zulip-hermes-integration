@@ -25,6 +25,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`Optional`, `Any`).
 
 ### Security
+- **Documented two read-amplification paths as explicit non-guarantees
+  (#333, #334).** `SECURITY.md` now states that history harvest uses the bot's
+  stream access (not the requester's), and that the platform read/write helpers
+  run as the bot with no requester binding — the confused-deputy boundary is
+  the gateway's tool policy. `AGENTS.md` tells the agent not to present harvested
+  history as requester-visible or to use those helpers to exceed the requester's
+  own access.
 - **Reaction triggers now follow `ZULIP_APPROVAL_AUTHORITY` (#332).** Under
   `owner` (and the recommended profile), only the bot owner's reaction may fire
   a configured trigger; a coworker's is ignored and audited, and an unresolved

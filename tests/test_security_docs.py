@@ -88,3 +88,36 @@ def test_redact_secrets_documented_as_wired():
     text = _read_security_md()
     assert "not currently called" not in text
     assert "redact_trace_content" in text
+
+
+def test_history_visibility_amplification_documented():
+    """History is fetched with the bot's access, not the requester's (#333)."""
+    text = _read_security_md()
+    assert "History harvest is limited by the bot's stream access" in text
+    assert "ZULIP_HISTORY_MODE=off" in text
+    assert "ZULIP_GROUP_ALLOW_FROM" in text
+
+    history_fetch = (ZULIP_DIR / "history_fetch.py").read_text(encoding="utf-8")
+    # The doc's premise: the harvest really does use the adapter's SDK client.
+    assert "adapter.client.get_messages" in history_fetch
+    assert "def harvest_history_block" in history_fetch
+
+
+def test_confused_deputy_amplification_documented():
+    """The platform helpers run as the bot and are not requester-bound (#334)."""
+    text = _read_security_md()
+    lowered = text.lower()
+    assert "confused deputy" in lowered
+    assert "ZULIP_GROUP_POLICY=allowlist" in text
+    assert "ZULIP_GROUP_ALLOW_FROM" in text
+
+    platform_api = (ZULIP_DIR / "platform_api.py").read_text(encoding="utf-8")
+    for name in (
+        "fetch_messages",
+        "search_messages",
+        "list_streams",
+        "get_user_info",
+        "delete_message",
+    ):
+        assert name in platform_api, f"SECURITY.md names {name}, which is not in platform_api.py"
+    assert "confused deputy" in lowered
