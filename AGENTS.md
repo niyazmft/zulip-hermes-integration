@@ -42,7 +42,6 @@ What you *do* receive:
 |--------|------------------|---------------|
 | Topic name | `source.chat_topic`, and the reply target | Preserve it on every stream reply |
 | Not addressed to you | `[Not addressed to you - observed stream traffic; answer only if it plainly needs you]` at the top of the turn | `ZULIP_SOFT_GATE` is on and this message was not for you — watch it, don't answer it |
-| Observed topic history | `[Observed topic history - not addressed to you]` block in the text | Buffered chatter from `ZULIP_OBSERVE_GROUP` — context only |
 
 The per-message counters (`conversation_turn`, `session_gap_seconds`, `topic_changed`) exist only
 inside the plugin; they are not delivered to you, so don't plan around them.
@@ -130,10 +129,6 @@ Carol: "@hermes-bot review this PR"           ← You see this. RESPOND.
 ```
 
 **Rule:** If you weren't @mentioned and there's no explicit question directed at you, stay silent.
-
-**Better rule, when the turn carries the observed-traffic marker:** if it opens with
-`[Not addressed to you - observed stream traffic…]`, someone configured you to *watch* this
-stream (`ZULIP_SOFT_GATE`). Only speak if the message is plainly for you.
 
 **Exception — sticky engagement.** If the admin enabled sticky follow-ups, a message that
 reaches you **without** a mention may still be a continuation of a conversation you already
