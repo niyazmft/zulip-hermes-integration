@@ -6,59 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Removed
-- **Removed two shipped modules with no production caller (#335).**
-  `zulip/admin_actions.py` duplicated `platform_api`'s read helpers and its
-  stream CRUD had no caller at all; `zulip/fallback_reader.py` was only read by
-  its own tests. Both leave `PLUGIN_FILES`, the layer map and `checksums.txt`.
-  Existing installs may keep the files on disk after an update; nothing imports
-  them.
+## [1.16.1] - 2026-12-14
 
-### Changed
-- **Parity matrix reconciled with the sibling after Phases 2/3 (#326).**
-  Fifteen status corrections, notes for the per-topic-session and CI-gate
-  divergences, `last_reviewed` bumped to 2026-12-14, and new guards that fail
-  when the review is older than six months or the capability set changes
-  silently.
+A security-hardening release. It closes the remaining credential exfiltration paths around
+uploads, approval prompts and traces; bounds the stable-topic registry and its per-message
+relabel; and ties reaction-trigger authority to the owner-only approval posture. The two
+read-amplification limits the plugin cannot remove are now written down as non-guarantees,
+the parity matrix is reconciled with the sibling, and two shipped modules with no caller are
+gone.
 
-### Fixed
-- **An oversized `ZULIP_STREAM_OVERRIDES` no longer raises `UnboundLocalError`.**
-  The size guard called a helper defined below it; the defensive “ignore the
-  bad value” path now actually ignores it.
-- **Chat context counters are bounded.** `_message_counts` / `_last_message_time`
-  grew with every rotated DM session; both are now bounded LRU maps, as are the
-  per-stream topic cache and DM turn counters.
-- **Background tasks are retained until completion**, so recovery and
-  delete-event work cannot be garbage-collected mid-run, and the adapter owns
-  the reference set it already used for coordinated turns.
-- **The display-name cache no longer rewrites its file for every message.** An
-  unchanged name is persisted at most once per refresh window; a changed name
-  still writes immediately.
-- **`safe_delete_temp_file` uses true path containment**, not a string prefix
-  (`/tmp_evil` is no longer treated as inside `/tmp`).
-- **Cleaned unused imports/locals and two undefined annotation names**
-  (`Optional`, `Any`).
+### Highlights
+- **Credentials can no longer leave through an upload, a prompt or a trace:** inbound upload links are path-validated before the bot's authenticated request, outbound file bytes and names are scanned for known credentials, and approval prompts plus trace posts/edits are redacted. ([#329](https://github.com/niyazmft/zulip-hermes-integration/pull/329))
+- **A topic flood no longer grows the stable-session registry without bound:** `live_holders` is capped, definite drops skip pre-resolution, and per-message origin relabel touches one lane instead of the whole routing index. ([#331](https://github.com/niyazmft/zulip-hermes-integration/pull/337))
+- **A reaction confirms work only for the owner when approvals are owner-only:** under `ZULIP_APPROVAL_AUTHORITY=owner` — including the recommended profile — a coworker's reaction is ignored and audited, and an unresolved owner fails closed. ([#332](https://github.com/niyazmft/zulip-hermes-integration/pull/338))
+- **The limits that remain are written down, and dead surface is gone:** `SECURITY.md` records history and platform-helper read amplification as non-guarantees, the parity matrix is reconciled with a six-month guard, and the two uncalled modules were removed. ([#333](https://github.com/niyazmft/zulip-hermes-integration/issues/333), [#334](https://github.com/niyazmft/zulip-hermes-integration/issues/334), [#335](https://github.com/niyazmft/zulip-hermes-integration/pull/340), [#326](https://github.com/niyazmft/zulip-hermes-integration/pull/341))
 
 ### Security
-- **Documented two read-amplification paths as explicit non-guarantees
-  (#333, #334).** `SECURITY.md` now states that history harvest uses the bot's
-  stream access (not the requester's), and that the platform read/write helpers
-  run as the bot with no requester binding — the confused-deputy boundary is
-  the gateway's tool policy. `AGENTS.md` tells the agent not to present harvested
-  history as requester-visible or to use those helpers to exceed the requester's
-  own access.
-- **Reaction triggers now follow `ZULIP_APPROVAL_AUTHORITY` (#332).** Under
-  `owner` (and the recommended profile), only the bot owner's reaction may fire
-  a configured trigger; a coworker's is ignored and audited, and an unresolved
-  owner fails closed. The default `anyone` posture is unchanged.
-- **The stable-topic registry is bounded and pre-resolution is gated (#331).**
-  `live_holders` is capped at 5000 session-less rows per account, with the
-  oldest evicted first; rows that own a gateway session are never evicted.
-  The poll loop now resolves a conversation only for messages that can reach a
-  turn (mention, onchar, slash command, soft gate, `onmessage`, reaction trigger
-  or engaged follow-up), so unaddressed traffic can no longer mint persistent
-  rows. Per-message origin relabel is lane-indexed instead of scanning the whole
-  routing index.
 - **Inbound upload links are path-validated.** A crafted `/user_uploads/...` link with
   `..` segments could make `requests` normalise the path onto another same-origin
   Zulip endpoint and send the bot's authenticated `GET` there, with the response then
@@ -86,6 +49,67 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the first picker to the wrong user, and DM session rotation still resolves), Markdown-
   safe command arguments, profile-aware approval-authority fallback, user-lookup operand
   validation, and `BotWorkspace` containment via `Path.relative_to`.
+- **The stable-topic registry is bounded and pre-resolution is gated (#331).**
+  `live_holders` is capped at 5000 session-less rows per account, with the
+  oldest evicted first; rows that own a gateway session are never evicted.
+  The poll loop now resolves a conversation only for messages that can reach a
+  turn (mention, onchar, slash command, soft gate, `onmessage`, reaction trigger
+  or engaged follow-up), so unaddressed traffic can no longer mint persistent
+  rows. Per-message origin relabel is lane-indexed instead of scanning the whole
+  routing index.
+- **Reaction triggers now follow `ZULIP_APPROVAL_AUTHORITY` (#332).** Under
+  `owner` (and the recommended profile), only the bot owner's reaction may fire
+  a configured trigger; a coworker's is ignored and audited, and an unresolved
+  owner fails closed. The default `anyone` posture is unchanged.
+- **Documented two read-amplification paths as explicit non-guarantees
+  (#333, #334).** `SECURITY.md` now states that history harvest uses the bot's
+  stream access (not the requester's), and that the platform read/write helpers
+  run as the bot with no requester binding — the confused-deputy boundary is
+  the gateway's tool policy. `AGENTS.md` tells the agent not to present harvested
+  history as requester-visible or to use those helpers to exceed the requester's
+  own access.
+
+### Fixed
+- **An oversized `ZULIP_STREAM_OVERRIDES` no longer raises `UnboundLocalError`.**
+  The size guard called a helper defined below it; the defensive “ignore the
+  bad value” path now actually ignores it.
+- **Chat context counters are bounded.** `_message_counts` / `_last_message_time`
+  grew with every rotated DM session; both are now bounded LRU maps, as are the
+  per-stream topic cache and DM turn counters.
+- **Background tasks are retained until completion**, so recovery and
+  delete-event work cannot be garbage-collected mid-run, and the adapter owns
+  the reference set it already used for coordinated turns.
+- **The display-name cache no longer rewrites its file for every message.** An
+  unchanged name is persisted at most once per refresh window; a changed name
+  still writes immediately.
+- **`safe_delete_temp_file` uses true path containment**, not a string prefix
+  (`/tmp_evil` is no longer treated as inside `/tmp`).
+- **Cleaned unused imports/locals and two undefined annotation names**
+  (`Optional`, `Any`).
+
+### Changed
+- **Parity matrix reconciled with the sibling after Phases 2/3 (#326).**
+  Fifteen status corrections, notes for the per-topic-session and CI-gate
+  divergences, `last_reviewed` bumped to 2026-12-14, and new guards that fail
+  when the review is older than six months or the capability set changes
+  silently.
+
+### Removed
+- **Removed two shipped modules with no production caller (#335).**
+  `zulip/admin_actions.py` duplicated `platform_api`'s read helpers and its
+  stream CRUD had no caller at all; `zulip/fallback_reader.py` was only read by
+  its own tests. Both leave `PLUGIN_FILES`, the layer map and `checksums.txt`.
+  Existing installs may keep the files on disk after an update; nothing imports
+  them.
+
+### Docs
+- **README and `AGENTS.md` were audited, not just appended to; the README was
+  split.** Reaction authority, history/platform non-guarantees and helper
+  permissions are stated once and cross-referenced; duplicated setup
+  instructions and repeated soft-gate/observe detail were removed; the
+  slash-command summary now matches the plugin; and the nine opt-in feature
+  deep dives moved to `docs/FEATURES.md`, leaving the README an
+  install-and-configure guide.
 
 ## [1.16.0] - 2026-12-13
 

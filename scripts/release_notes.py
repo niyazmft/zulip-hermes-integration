@@ -244,7 +244,7 @@ def build_body(
     if curated:
         lines += [
             "<details>",
-            "<summary>Curated release notes — Added, Fixed, Docs, Internal</summary>",
+            "<summary>Curated release notes — full detail, collapsed</summary>",
             "",
         ]
         for heading, section_body in curated:

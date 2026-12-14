@@ -8,7 +8,7 @@ exhaustive record behind expandable sections
 | On the page | Source | Credits contributors? |
 |-------------|--------|----------------------|
 | Title, one-paragraph summary, `**Highlights**` (themed lines written in the entry), scale line | `CHANGELOG.md` via `scripts/release_notes.py` | No — describes changes; the scale line counts contributors |
-| `<details>` **Curated release notes** (`Added`, `Fixed`, `Docs`, `Internal`) | `CHANGELOG.md` via `scripts/release_notes.py` | No — describes changes |
+| `<details>` **Curated release notes** (the entry's sections, collapsed) | `CHANGELOG.md` via `scripts/release_notes.py` | No — describes changes |
 | `<details>` **What's Changed** (`* <title> by @user in <pr>`) | GitHub's generate-release-notes API, configured by `.github/release.yml` | **Yes** |
 | `Full changelog` links (rendered · raw · compare) | derived by `scripts/release_notes.py` | No |
 
@@ -105,8 +105,8 @@ when it names the version, because only then is the set of changes final.
 2. **Bump the version** in `zulip/plugin.yaml` (`version: X.Y.Z`).
 
 3. **Turn `## [Unreleased]` into the release entry.** Keep a Changelog headings
-   are `Added`, `Fixed`, `Docs`, `Internal`; the entry adds a required
-   `Highlights` and an optional `Contributors`. Rename the heading to
+   are `Added`, `Changed`, `Fixed`, `Security`, `Removed`, `Docs`, `Internal`; the
+   entry adds a required `Highlights` and an optional `Contributors`. Rename the heading to
    `## [X.Y.Z] - <date>`, put the one-paragraph summary and the themed
    `### Highlights` block at the top of it — that paragraph and those lines *are*
    the release page — and **leave a fresh, empty `## [Unreleased]` above it**, or
