@@ -45,6 +45,15 @@ from typing import List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
+#: Hard bound on `live_holders` rows for one account. Pre-resolution mints a
+#: row for every stream topic it sees, including topics whose messages are
+#: dropped before a turn; a realm member can create topics at will. Rows that
+#: own a gateway session (`session_starts`) are never evicted, so the bound
+#: only trims topics that never reached a turn. A cap, not a TTL: a live
+#: conversation can legitimately go quiet for months, and `updated_at` only
+#: moves on mapping writes.
+MAX_LIVE_HOLDERS = 5000
+
 
 def _session_created_at(session_id: str) -> Optional[float]:
     """Epoch seconds parsed from a gateway session id, if shaped like one.
@@ -221,6 +230,12 @@ class TopicConversationRegistry:
             if row is not None:
                 return str(row[0])
 
+            now = time.time()
+            # Bounds growth *before* minting: every unseen topic costs a row,
+            # and a topic flood is traffic any member can drive. The pass is
+            # rate-limited, but the cap is enforced whenever it is exceeded.
+            self._prune_live_holders_locked()
+
             conversation_id = _new_conversation_id()
             # NOTE: no former_holders purge here — none is needed.
             # Former-holder membership follows the beneficiary of a
@@ -240,7 +255,7 @@ class TopicConversationRegistry:
                     conversation_id,
                     topic_name,
                     anchor_message_id,
-                    time.time(),
+                    now,
                 ),
             )
             logger.debug(
@@ -249,6 +264,50 @@ class TopicConversationRegistry:
                 conversation_id,
             )
             return conversation_id
+
+    def _prune_live_holders_locked(self) -> int:
+        """Bound rows the pre-resolution path can mint (caller holds the lock).
+
+        When ``MAX_LIVE_HOLDERS`` is reached, the oldest rows whose conversation
+        has no ``session_starts`` record are evicted to make room for the row
+        about to be minted. That set is the durable evidence that a gateway
+        session was created for the conversation; dropping its mapping would
+        strand the session on a rename.
+
+        A cap rather than a TTL: `updated_at` moves only on mapping writes, so
+        a live topic that has been quiet for months is indistinguishable from
+        abandoned context by age alone. The bound is what matters — rows for
+        topics that never reached a turn cannot accumulate past it.
+        """
+        total = self._conn.execute(
+            "SELECT COUNT(*) FROM live_holders WHERE account_id=?",
+            (self.account_id,),
+        ).fetchone()[0]
+        if total < MAX_LIVE_HOLDERS:
+            return 0
+
+        # Make room for the row about to be minted, so the table never rests
+        # above the cap.
+        excess = total - MAX_LIVE_HOLDERS + 1
+        cur = self._conn.execute(
+            "DELETE FROM live_holders WHERE rowid IN ("
+            "  SELECT lh.rowid FROM live_holders lh"
+            "   WHERE lh.account_id=?"
+            "     AND NOT EXISTS ("
+            "       SELECT 1 FROM session_starts s"
+            "        WHERE s.account_id=lh.account_id"
+            "          AND s.channel_id=lh.channel_id"
+            "          AND s.conversation_id=lh.conversation_id)"
+            "   ORDER BY lh.updated_at ASC LIMIT ?)",
+            (self.account_id, excess),
+        )
+        removed = max(cur.rowcount or 0, 0)
+        if removed:
+            logger.debug(
+                "zulip conversation registry pruned %d session-less row(s)",
+                removed,
+            )
+        return removed
 
     # -- R2 / R5 -----------------------------------------------------------
 

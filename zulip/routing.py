@@ -150,6 +150,15 @@ class RoutingState:
         # wiring happens before the store's routing index has loaded.
         self._origin_backfill_done = False
 
+        # Lane index for the per-message relabel: (platform, chat_id,
+        # thread_id) -> entry keys. Rebuilt when the routing index changes
+        # shape (a new dict, or a different entry count), so steady-state
+        # relabel work is proportional to the affected lane instead of every
+        # session in the store.
+        self._lane_index: dict[tuple, list[str]] | None = None
+        self._lane_index_entries: dict | None = None
+        self._lane_index_size = -1
+
     # -- gateway session-store seam ----------------------------------------
 
     def _session_db(self):
@@ -567,11 +576,56 @@ class RoutingState:
             changed.append(key)
         return changed
 
+    @staticmethod
+    def _lane_key(source: Any) -> tuple | None:
+        """Hashable lane identity, matching :meth:`_same_lane`'s fields."""
+        platform = getattr(source, "platform", None)
+        if platform is None:
+            return None
+        value = getattr(platform, "value", platform)
+        return (
+            str(value),
+            str(getattr(source, "chat_id", "")),
+            getattr(source, "thread_id", None),
+        )
+
+    def _lane_keys_locked(self, entries: dict, source: Any) -> list[str]:
+        """Keys whose origin is in ``source``'s lane (store lock held).
+
+        The index is rebuilt when the routing index is replaced or changes
+        size. Keys themselves never move during a relabel (only the entry's
+        origin labels do), so the index survives the pass. A same-size
+        replacement of an unrelated entry would leave one stale key until the
+        next resize; the lane pass is best-effort by contract, and the
+        startup backfill still catches that case.
+        """
+        lane = self._lane_key(source)
+        if lane is None:
+            return []
+        if (
+            self._lane_index is None
+            or self._lane_index_entries is not entries
+            or self._lane_index_size != len(entries)
+        ):
+            index: dict[tuple, list[str]] = {}
+            for key, entry in entries.items():
+                origin = getattr(entry, "origin", None)
+                origin_lane = self._lane_key(origin)
+                if origin_lane is not None:
+                    index.setdefault(origin_lane, []).append(key)
+            self._lane_index = index
+            self._lane_index_entries = entries
+            self._lane_index_size = len(entries)
+        return self._lane_index.get(lane, [])
+
     def _relabel_lane_locked(self, entries: dict, source: Any) -> list:
         """Relabel the entries of ``source``'s lane (lock held)."""
         labels = self._origin_labels(source)
         changed = []
-        for key, entry in list(entries.items()):
+        for key in self._lane_keys_locked(entries, source):
+            entry = entries.get(key)
+            if entry is None:
+                continue
             origin = getattr(entry, "origin", None)
             if origin is None or not self._same_lane(origin, source):
                 continue

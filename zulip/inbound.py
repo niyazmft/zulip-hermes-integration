@@ -111,6 +111,84 @@ def _track(mapping: Any, key: str, value: Any) -> None:
         mapping.pop(next(iter(mapping)))
 
 
+def should_pre_resolve_conversation(adapter: Any, message: dict) -> bool:
+    """Conservative preview: could this stream message reach a turn?
+
+    The poll loop resolves a topic's stable conversation *inline*, in event-id
+    order, before the deferred handler runs — the F1 fix for rename forking.
+    Doing it for every stream message lets any realm member mint a persistent
+    registry row by posting one message in a new topic, even when the message is
+    dropped by the stream filter, group policy, mention gate or self-filter.
+
+    This preview skips only cases that are *definitely* drops. Anything that can
+    still reach a turn — a mention, an onchar prefix, a slash command, the soft
+    gate, ``onmessage``, a reaction trigger, or a sticky-engagement follow-up —
+    returns True. When in doubt it returns True as well: over-resolving costs
+    one row, while under-resolving would reintroduce the rename fork.
+    """
+    if message.get("type") != "stream":
+        return False
+    stream_id = message.get("stream_id")
+    topic = message.get("subject", "")
+    if not topic or not isinstance(stream_id, int):
+        return False
+
+    if adapter._is_self_message(message):
+        return False
+
+    stream_name = str(message.get("display_recipient", ""))
+    if not adapter._stream_monitored(stream_name):
+        return False
+
+    sender_email = str(message.get("sender_email") or "")
+    if not adapter._policy.can_group_message(sender_email):
+        return False
+
+    # These paths dispatch regardless of the mention gate. Stream filter and
+    # group policy were checked above; the per-sender rate limit is deliberately
+    # not previewed (it would consume a token).
+    if message.get("_reaction_trigger") or adapter._soft_gate:
+        return True
+
+    content = strip_html_to_text(message.get("content", "") or "")
+    if content.lstrip().startswith("/"):
+        return True
+
+    chatmode, onchar_prefixes, _require_mention = _resolve_chatmode(stream_name)
+    if chatmode == "onmessage":
+        return True
+
+    onchar_triggered, _stripped = strip_onchar_prefix(content, onchar_prefixes)
+    if onchar_triggered:
+        return True
+
+    bot_username = adapter.email.split("@")[0] if adapter.email else ""
+    mention_regex = (
+        create_mention_regex(bot_username, getattr(adapter, "bot_full_name", ""))
+        if bot_username
+        else None
+    )
+    if "mentioned" in (message.get("flags") or []):
+        return True
+    if mention_regex and mention_regex.search(content):
+        return True
+
+    # Sticky engagement accepts an unmentioned follow-up in a topic the bot was
+    # addressed in. Bot traffic never re-engages, so it stays a drop.
+    if (
+        adapter._engagement_cfg.mode != ENGAGEMENT_MODE_OFF
+        and adapter._engagement_store.is_engaged(stream_id, topic, sender_email)
+        and not is_bot_sender(
+            sender_email,
+            sender_id=message.get("sender_id"),
+            bot_email=adapter.email,
+            bot_user_id=getattr(adapter, "_bot_user_id", ""),
+        )
+    ):
+        return True
+    return False
+
+
 # A stream message the bot was not addressed in, under ``ZULIP_SOFT_GATE``.
 #
 # The tag used to ride ``MessageEvent.metadata`` (``"addressed": False``), which

@@ -1149,6 +1149,26 @@ class ZulipAdapter(BasePlatformAdapter):
         """
         return self._routing.pre_resolve_conversation(msg, msg_id)
 
+    def _should_pre_resolve_conversation(self, msg: dict) -> bool:
+        """Whether this message can reach a turn (issue #331).
+
+        The poll loop uses this before minting a topic conversation, so a
+        message that is a definite drop does not create a persistent registry
+        row. The gate lives in ``zulip.inbound`` next to the real decision; any
+        preview failure resolves rather than skips, because an unexpectedly
+        missing conversation would reintroduce the rename fork (F1).
+        """
+        try:
+            from . import inbound
+
+            return inbound.should_pre_resolve_conversation(self, msg)
+        except Exception:
+            logger.debug(
+                "zulip pre-resolve preview failed; resolving conservatively",
+                exc_info=True,
+            )
+            return True
+
     def _handle_topic_update(self, event: dict) -> None:
         """Registry maintenance for topic renames/moves (stable topic sessions).
 

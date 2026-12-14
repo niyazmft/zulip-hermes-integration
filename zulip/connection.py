@@ -511,7 +511,12 @@ class ZulipConnection:
                         # processed while the handler awaits) must not fork
                         # this message into a fresh conversation under the
                         # freed name. The id is stashed; the handler reuses it.
-                        adapter._pre_resolve_conversation(msg, msg_id)
+                        # Messages that are a definite drop are skipped so a
+                        # topic flood cannot mint persistent registry rows
+                        # (#331); the preview is conservative, so anything that
+                        # can reach a turn is still resolved.
+                        if adapter._should_pre_resolve_conversation(msg):
+                            adapter._pre_resolve_conversation(msg, msg_id)
                         task = asyncio.create_task(adapter._handle_message(msg))
                         processing_tasks.append(task)
                     elif event.get("type") == "update_message":
