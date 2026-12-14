@@ -25,6 +25,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`Optional`, `Any`).
 
 ### Security
+- **The stable-topic registry is bounded and pre-resolution is gated (#331).**
+  `live_holders` is capped at 5000 session-less rows per account, with the
+  oldest evicted first; rows that own a gateway session are never evicted.
+  The poll loop now resolves a conversation only for messages that can reach a
+  turn (mention, onchar, slash command, soft gate, `onmessage`, reaction trigger
+  or engaged follow-up), so unaddressed traffic can no longer mint persistent
+  rows. Per-message origin relabel is lane-indexed instead of scanning the whole
+  routing index.
 - **Inbound upload links are path-validated.** A crafted `/user_uploads/...` link with
   `..` segments could make `requests` normalise the path onto another same-origin
   Zulip endpoint and send the bot's authenticated `GET` there, with the response then
