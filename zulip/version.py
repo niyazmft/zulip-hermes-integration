@@ -12,7 +12,6 @@ __min_hermes__ = "0.18.2"
 PLUGIN_FILES = [
     "__init__.py",
     "adapter.py",
-    "admin_actions.py",
     "approval_outcomes.py",
     "approvals.py",
     "audit_logger.py",
@@ -26,7 +25,6 @@ PLUGIN_FILES = [
     "display_names.py",
     "engagement.py",
     "engagement_io.py",
-    "fallback_reader.py",
     "history.py",
     "history_fetch.py",
     "inbound.py",

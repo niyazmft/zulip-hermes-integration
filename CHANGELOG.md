@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Removed
+- **Removed two shipped modules with no production caller (#335).**
+  `zulip/admin_actions.py` duplicated `platform_api`'s read helpers and its
+  stream CRUD had no caller at all; `zulip/fallback_reader.py` was only read by
+  its own tests. Both leave `PLUGIN_FILES`, the layer map and `checksums.txt`.
+  Existing installs may keep the files on disk after an update; nothing imports
+  them.
+
 ### Fixed
 - **An oversized `ZULIP_STREAM_OVERRIDES` no longer raises `UnboundLocalError`.**
   The size guard called a helper defined below it; the defensive “ignore the

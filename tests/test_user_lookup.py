@@ -9,7 +9,7 @@ old ``get_user_info`` swallowed — so every reaction trigger was dropped, the
 
 import pytest
 
-from zulip import admin_actions
+from zulip import platform_api
 from zulip.adapter import _user_lookup_call
 
 USER = {
@@ -103,11 +103,22 @@ class TestUserLookupCall:
         assert callable(fn)
 
 
-class TestAdminActionsGetUserInfo:
+class _PlatformAdapter:
+    """Minimal adapter surface for ``platform_api.get_user_info``."""
+
+    def __init__(self, client):
+        self.client = client
+        self._send_timeout = 1.0
+
+    async def _sdk_call(self, fn, *args, **kwargs):
+        return fn(*args)
+
+
+class TestPlatformGetUserInfo:
     @pytest.mark.asyncio
     async def test_by_numeric_id(self):
         client = Sdk091Client()
-        info = await admin_actions.get_user_info(client, "1032616")
+        info = await platform_api.get_user_info(_PlatformAdapter(client), "1032616")
         assert info["email"] == "user@test.zulipchat.com"
         assert info["full_name"] == "Test User"
         assert client.calls == [("get_user_by_id", 1032616)]
@@ -115,22 +126,29 @@ class TestAdminActionsGetUserInfo:
     @pytest.mark.asyncio
     async def test_by_email_uses_the_endpoint(self):
         client = Sdk091Client()
-        info = await admin_actions.get_user_info(client, "user@test.zulipchat.com")
+        info = await platform_api.get_user_info(
+            _PlatformAdapter(client), "user@test.zulipchat.com"
+        )
         assert info["email"] == "user@test.zulipchat.com"
         assert any(call[0] == "call_endpoint" for call in client.calls)
 
     @pytest.mark.asyncio
     async def test_legacy_client_works(self):
-        info = await admin_actions.get_user_info(LegacyClient(), "1032616")
+        info = await platform_api.get_user_info(_PlatformAdapter(LegacyClient()), "1032616")
         assert info["email"] == "user@test.zulipchat.com"
 
     @pytest.mark.asyncio
     async def test_no_lookup_surface_returns_none(self):
-        assert await admin_actions.get_user_info(BareClient(), "1032616") is None
+        assert (
+            await platform_api.get_user_info(_PlatformAdapter(BareClient()), "1032616")
+            is None
+        )
 
     @pytest.mark.asyncio
     async def test_tolerates_a_list_shaped_user(self):
-        info = await admin_actions.get_user_info(Sdk091Client(user=[USER]), "1032616")
+        info = await platform_api.get_user_info(
+            _PlatformAdapter(Sdk091Client(user=[USER])), "1032616"
+        )
         assert info["email"] == "user@test.zulipchat.com"
 
     @pytest.mark.asyncio
@@ -139,7 +157,9 @@ class TestAdminActionsGetUserInfo:
             def get_user_by_id(self, user_id, **request):
                 return {"result": "error", "msg": "no such user"}
 
-        assert await admin_actions.get_user_info(Failing(), "1") is None
+        assert (
+            await platform_api.get_user_info(_PlatformAdapter(Failing()), "1") is None
+        )
 
 
 def _adapter_with(monkeypatch, mock_platform_config, client):

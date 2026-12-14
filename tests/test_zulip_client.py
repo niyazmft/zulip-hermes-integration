@@ -51,9 +51,6 @@ def test_parse_target_is_a_pure_function_of_chat_id(monkeypatch):
 
 
 def test_user_lookup_call_has_a_single_definition():
-    from zulip import admin_actions
-
-    assert admin_actions._user_lookup_call is zulip_client_module.user_lookup_call
     assert adapter_module._user_lookup_call is zulip_client_module.user_lookup_call
 
 
