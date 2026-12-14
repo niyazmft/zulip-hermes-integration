@@ -26,12 +26,14 @@ from pathlib import Path
 import pytest
 
 from zulip.updater import (
+    RETIRED_FILES,
     LookupFailed,
     UpdateCheck,
     check_for_update,
     find_missing_files,
     main,
     perform_update,
+    prune_retired_files,
     read_manifest,
     startup_version_check,
 )
@@ -193,6 +195,103 @@ class TestPerformUpdateUsesTargetManifest:
 
         ok, _ = perform_update("owner/repo", str(plugin_dir), ["version.py"])
         assert ok is False
+
+    def test_retired_modules_are_removed_after_a_successful_update(
+        self, monkeypatch, tmp_path
+    ):
+        """A module that left the manifest must not survive the update on disk."""
+        installed = {
+            "version.py": "old",
+            "__init__.py": "old",
+            RETIRED_FILES[0]: "old module\n",
+        }
+        target = {"__init__.py": "new"}
+        ok, message, plugin_dir = self._install(monkeypatch, tmp_path, installed, target)
+        assert ok, message
+        assert not (plugin_dir / RETIRED_FILES[0]).exists()
+
+    def test_a_failed_update_leaves_retired_modules_alone(
+        self, monkeypatch, tmp_path
+    ):
+        """An aborted update must not remove files the running tree may import."""
+        archive_files = {
+            "version.py": _manifest_text("2.0.0", ["version.py", "ghost.py"]),
+        }
+        archive = _make_archive(archive_files)
+        monkeypatch.setattr("zulip.updater._http_get_bytes", lambda *a, **k: archive)
+        monkeypatch.setattr(
+            "zulip.updater._http_get_text", lambda *a, **k: _checksums_block(archive_files)
+        )
+        plugin_dir = tmp_path / "installed"
+        plugin_dir.mkdir()
+        (plugin_dir / "version.py").write_text("old", encoding="utf-8")
+        (plugin_dir / RETIRED_FILES[0]).write_text("old module\n", encoding="utf-8")
+
+        ok, _ = perform_update("owner/repo", str(plugin_dir), ["version.py"])
+        assert ok is False
+        assert (plugin_dir / RETIRED_FILES[0]).exists()
+
+
+class TestPruneRetiredFiles:
+    def test_register_runs_the_cleanup(self, monkeypatch):
+        import zulip.adapter as adapter_module
+
+        called = []
+        monkeypatch.setattr(
+            "zulip.updater.prune_retired_files",
+            lambda path: called.append(Path(path)),
+        )
+
+        class Ctx:
+            def register_hook(self, *args, **kwargs):
+                pass
+
+            def register_tool(self, **kwargs):
+                pass
+
+            def register_platform(self, **kwargs):
+                pass
+
+        adapter_module.register(Ctx())
+        assert called, "register() must prune retired modules on startup"
+
+    def test_removes_only_named_regular_files(self, tmp_path):
+        for name in RETIRED_FILES:
+            (tmp_path / name).write_text("old\n", encoding="utf-8")
+        keep = tmp_path / "custom_helper.py"
+        keep.write_text("mine\n", encoding="utf-8")
+
+        removed = prune_retired_files(tmp_path)
+
+        assert set(removed) == set(RETIRED_FILES)
+        assert keep.exists()
+        assert not any((tmp_path / name).exists() for name in RETIRED_FILES)
+
+    def test_is_idempotent(self, tmp_path):
+        assert prune_retired_files(tmp_path) == []
+        (tmp_path / RETIRED_FILES[0]).write_text("old\n", encoding="utf-8")
+        assert prune_retired_files(tmp_path) == [RETIRED_FILES[0]]
+        assert prune_retired_files(tmp_path) == []
+
+    def test_a_symlink_is_never_followed(self, tmp_path):
+        target = tmp_path / "elsewhere.py"
+        target.write_text("keep me\n", encoding="utf-8")
+        (tmp_path / RETIRED_FILES[0]).symlink_to(target)
+
+        assert prune_retired_files(tmp_path) == []
+        assert target.exists()
+        assert (tmp_path / RETIRED_FILES[0]).is_symlink()
+
+    def test_removes_orphaned_bytecode(self, tmp_path):
+        cache = tmp_path / "__pycache__"
+        cache.mkdir()
+        pyc = cache / f"{Path(RETIRED_FILES[0]).stem}.cpython-312.pyc"
+        pyc.write_bytes(b"old")
+        (tmp_path / RETIRED_FILES[0]).write_text("old\n", encoding="utf-8")
+
+        prune_retired_files(tmp_path)
+
+        assert not pyc.exists()
 
 
 class TestUpdateShellScriptShips:
