@@ -6,81 +6,206 @@
 [![Latest Release](https://img.shields.io/github/v/release/niyazmft/zulip-hermes-integration?label=release)](https://github.com/niyazmft/zulip-hermes-integration/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-Hermes gateway adapter for Zulip streams and private messages, with topic threading, traffic policies, and observability.
+**Hermes is an open-source AI assistant that runs on a computer you control. This plugin gives
+it a home in Zulip: your team can message it in a stream or a DM, and it answers where the
+conversation already is.**
 
-> 🔗 **Part of a single Zulip adapter family for open-source AI agents.**
-> This repo is the **Hermes (Nous Research)** adapter (Python). Its sibling,
-> [`openclaw-zulip-bridge`](https://github.com/niyazmft/openclaw-zulip-bridge), does the
-> same thing for the **OpenClaw** agent (TypeScript). Same thesis, two runtimes:
-> bring a self-hosted AI agent into threaded, topic-first Zulip chat as a full teammate —
-> sovereign, no chat-vendor lock-in. The pattern Slack and Block's Buzz are racing to
-> productize, delivered **open source** and **self-hosted**.
+You can run Hermes on a laptop, a home server or a cloud machine, and point it at Zulip Cloud or
+your own Zulip server. This is not an integration you add from Zulip's settings — you run it, and
+you own it.
 
-## Table of Contents
+## Contents
 
-- [Prerequisites](#prerequisites)
-- [Quick Start](#quick-start)
-- [Verification](#verification)
-- [Features](#features)
-- [Feature Details](docs/FEATURES.md)
-- [Configuration](#configuration)
-- [Slash Commands](#slash-commands)
-- [Progressive Activity Trace](docs/FEATURES.md#progressive-activity-trace)
-- [History-aware Context](docs/FEATURES.md#history-aware-context)
-- [In-Channel Action Triggers](docs/FEATURES.md#in-channel-action-triggers)
-- [Sticky Engagement](docs/FEATURES.md#sticky-engagement)
-- [Per-Session Queue](docs/FEATURES.md#per-session-queue)
-- [Stream Watching](docs/FEATURES.md#stream-watching)
-- [Actionable Refs](docs/FEATURES.md#actionable-refs)
-- [Sending Files](#sending-files)
-- [Configuration Reference](#configuration-reference)
-- [Troubleshooting](#troubleshooting)
-- [Contributing](#contributing)
-- [Documentation](#documentation)
+**Getting started**
 
-## Prerequisites
+- [What this is](#what-this-is)
+- [What it can and can't do](#what-it-can-and-cant-do)
+- [How it fits together](#how-it-fits-together)
+- [Before you start](#before-you-start)
+- [Set it up](#set-it-up)
+- [If it doesn't answer](#if-it-doesnt-answer)
+- [What you can ask it to do](#what-you-can-ask-it-to-do)
+- [Words you'll see](#words-youll-see)
 
-- **Hermes** `>= 0.18.2` (native exec-approval buttons need `>= 0.21.3`; below that, typing
-  clears on the stream's last-seen topic — see [gateway compatibility](AGENTS.md#-gateway-compatibility))
-- **Python** 3.10+
-- **A Zulip bot** — see below
+**Reference** — you don't need any of this to get started
 
-### Creating a Zulip Bot
+- [Manual install](#manual-install-without-the-prompts) · [Updating](#updating) ·
+  [Features](#features) · [Configuration](#configuration) · [Slash Commands](#slash-commands)
+- [Configuration Reference](#configuration-reference) · [Troubleshooting](#troubleshooting) ·
+  [Contributing](#contributing) · [Documentation](#documentation)
 
-1. In Zulip, go to **Settings → Bots → Add a new bot**
-2. Choose **Generic bot**
-3. Copy the **bot email** and **API key** — Quick Start step 3 needs both
-4. **Subscribe the bot to the streams it should answer in** (Stream settings → Subscribers). A bot that is not subscribed never sees those messages.
+## What this is
 
-## Quick Start
+When setup is finished you have, in any stream the bot is subscribed to and in DMs:
+
+- **A helper you can talk to, not a search box.** Mention it in a topic and it answers in the
+  same topic, remembering the thread. It can read files, run commands and work on repositories —
+  and it asks before doing anything consequential.
+- **Visible progress.** 👀 while it works, ✅ when done, and optionally a status message in the
+  topic that updates as steps finish.
+- **Limits you choose.** Who may DM it, who may trigger it in a stream, rate limits, and a log of
+  what it refused and why.
+
+## What it can and can't do
+
+- It runs on the computer where you install it. Nothing runs on Zulip's servers.
+- It can read files there and run commands you ask for, and it asks for approval before
+  potentially destructive actions.
+- It talks only to your Zulip server and to the AI model provider Hermes is configured with.
+- It sees only the streams it is subscribed to, and it acts as a bot account with its own API
+  key — never your Zulip password.
+
+## How it fits together
+
+![Where the bot runs: your team, your Zulip server, your computer running Hermes, and the AI model provider](docs/assets/how-it-runs.svg)
+
+People talk in Zulip; Hermes answers from your computer, and asks the AI model you configured
+when it needs one. Nothing has to run on Zulip's servers.
+
+## Before you start
+
+- **A computer you control.** macOS or Linux. On Windows, use WSL (Windows Subsystem for Linux)
+  and follow Hermes's notes for it.
+- **Hermes installed** — version `>= 0.18.2`. Check with `hermes --version`; you should see a
+  version line. If you don't, [install Hermes first](https://hermes-agent.nousresearch.com) and
+  come back to this page.
+- **A Zulip account where you can add a bot.** [Create a free Zulip Cloud
+  organization](https://zulip.com/new), or use your team's Zulip. Then, in Zulip:
+  **Settings → Bots → Add a new bot → Generic bot**. Copy the bot's **email address** and
+  **API key** — you will paste them in a minute. If you don't see "Bots", ask your Zulip
+  administrator to give you permission.
+
+## Set it up
+
+Five short steps. Each one says what you should see when it worked.
+
+### 1. Install the plugin
 
 ```bash
-# 1. Install the Zulip SDK into the same Python env as Hermes (one-time)
+mkdir -p ~/.hermes/plugins
+git clone https://github.com/niyazmft/zulip-hermes-integration.git ~/.hermes/plugins/zulip
+hermes plugins enable zulip
+```
+
+You should see `Plugin zulip/zulip enabled.` If Hermes asks about installing a Python
+dependency, answer **yes**.
+
+> ⚠️ Keep the whole folder. The plugin is many small files that work together, so copying only
+> `adapter.py` will not load.
+
+### 2. Connect it to your Zulip
+
+```bash
+hermes gateway setup
+```
+
+Choose **Zulip** if it asks which platform to set up, then paste, in order:
+
+1. your Zulip site URL, like `https://your-org.zulipchat.com`;
+2. the bot's email address;
+3. the bot's API key (it is not shown as you type).
+
+When it asks **"Use the recommended setup?"**, answer **yes**. That turns on the sensible
+defaults — answering @mentions, showing progress, and keeping DMs for you.
+
+### 3. Tell Hermes to run the Zulip platform
+
+```bash
+hermes config set gateway.platforms.zulip.enabled true
+```
+
+Newer Hermes stores this at `platforms.zulip.enabled` and says so; either form works.
+
+### 4. Start the gateway
+
+```bash
+hermes gateway
+```
+
+Leave this window open. You should see `✓ zulip connected`.
+
+### 5. Say hello
+
+- **Private message:** search the bot's name in Zulip and send `hello`.
+- **Stream:** first open **Stream settings → Subscribers** and add the bot, then type `@`, pick
+  the bot from the list and write `hello`.
+
+A reply means it works. The 👀 and ✅ you see are its status reactions.
+
+> A bot only sees streams it is subscribed to. If you add it to a stream but never subscribe it,
+> it will never see those messages.
+
+## If it doesn't answer
+
+Three checks cover almost every case:
+
+1. **Is the gateway still running?** The terminal should still show Hermes. If it stopped, run
+   `hermes gateway` again.
+2. **Is the bot subscribed to the stream?** Open **Stream settings → Subscribers** and add it.
+3. **Did you mention it?** In a stream, type `@` and pick the bot. A DM needs no mention.
+
+Still stuck? The [troubleshooting table](#troubleshooting) below lists the technical causes, and
+[SUPPORT.md](SUPPORT.md) says where to ask.
+
+## What you can ask it to do
+
+- "Summarise what happened in this topic while I was away."
+- "Turn these notes into a checklist for Friday."
+- "Find the open issues in my repository and send me a CSV."
+- "Draft a reply to this message, but don't post it."
+- "Explain this file and tell me what looks wrong."
+
+In a private message you can just keep typing. In a stream, mention the bot again for each new
+request unless an administrator has turned on follow-ups for that topic.
+
+## Words you'll see
+
+| Word | What it means |
+|------|---------------|
+| **bot** | The Zulip account the assistant speaks through. You create it once and give it a name. |
+| **stream** / **topic** | Zulip's room and thread. The bot answers in the topic where you asked. |
+| **DM** | A direct, private message between you and the bot. |
+| **gateway** | The background program that keeps Hermes connected to chat apps, including Zulip. |
+| **API key** | A long password that lets Hermes act as the bot. It is not your account password. |
+| **settings file** | `~/.hermes/.env`, where Hermes stores the three Zulip values. |
+
+## For operators and developers
+
+Everything below is the detailed reference. You do not need any of it to get started, and none
+of it changes what the bot does by default.
+
+### Manual install, without the prompts
+
+If you would rather edit files than answer questions:
+
+```bash
+# Only if Hermes reports the Zulip SDK is missing:
 pip install "zulip>=0.9.0"
 
-# 2. Install the plugin
 mkdir -p ~/.hermes/plugins
 rm -rf ~/.hermes/plugins/zulip
 git clone https://github.com/niyazmft/zulip-hermes-integration.git ~/.hermes/plugins/zulip
 hermes plugins enable zulip
-
-# 3. Add credentials to ~/.hermes/.env
-#    ZULIP_API_KEY=your-bot-api-key
-#    ZULIP_EMAIL=your-bot@your-org.zulipchat.com
-#    ZULIP_SITE=https://your-org.zulipchat.com
-
-# 4. Start the gateway
-hermes gateway
 ```
 
-Step 3 can be done for you: `hermes gateway setup` prompts for each declared setting, writes
-them to `~/.hermes/.env`, and asks one question — *"Use the recommended setup?"*, default
-yes — which writes `ZULIP_PROFILE=recommended`. If you would rather edit the file yourself, the
-repository ships [`.env.example`](.env.example) — a commented template with every knob and its
-default — so start from that instead of a blank file, and **uncomment `ZULIP_PROFILE=recommended`**
-there: it is the recommended posture, and leaving it commented gets you the plain legacy defaults.
+Then put three values in `~/.hermes/.env`:
 
-Then tell the gateway to run the platform, in `~/.hermes/config.yaml`:
+```bash
+ZULIP_API_KEY=your-bot-api-key
+ZULIP_EMAIL=your-bot@your-org.zulipchat.com
+ZULIP_SITE=https://your-org.zulipchat.com
+```
+
+The repository ships [`.env.example`](.env.example) — a commented template with every setting
+and its default. Start from that instead of a blank file, and **uncomment
+`ZULIP_PROFILE=recommended`** there: it is the recommended posture, and leaving it commented
+gets you the plain legacy defaults.
+
+Enable the platform, either with the command or by editing `~/.hermes/config.yaml`:
+
+```bash
+hermes config set gateway.platforms.zulip.enabled true
+```
 
 ```yaml
 gateway:
@@ -89,38 +214,11 @@ gateway:
       enabled: true
 ```
 
+Then start the gateway with `hermes gateway`.
+
 > ⚠️ Install the whole repository, not individual files — the plugin is dozens of modules
 > that import from each other, so copying only `adapter.py` fails to load. The module map is
 > in [CONTRIBUTING.md § Project Layout](CONTRIBUTING.md#project-layout).
-
-### Recommended setup — the whole product, one question
-
-The plugin reads dozens of knobs, but a fresh install needs none of them. Run setup,
-answer **one** question, and stop:
-
-```bash
-hermes gateway setup   # site, bot email, API key, then "Use the recommended setup?" (yes)
-```
-
-Answering yes writes `ZULIP_PROFILE=recommended` and asks nothing else — no
-prompt wall, and `.env` stays at three credentials plus that one line. That
-marker turns on a complete shared-room teammate: mention-gated streams, DMs for
-the bot's Zulip owner only, the activity trace, on-demand history, observation,
-per-session queueing, per-topic sessions and owner-only reaction triggers. Sticky
-engagement and actionable refs stay off. Any `ZULIP_*` value you set later still
-wins over it.
-
-To see what it decided — every value with its source, `env` / `profile` /
-`default` — or to change it, use the commands under
-[Inspecting and changing settings](#inspecting-and-changing-settings).
-
-The [Configuration Reference](#configuration-reference) below covers the six decisions that
-matter and where the rest of the surface lives.
-
-**Unset `ZULIP_PROFILE` and none of this applies.** An install without the marker
-behaves exactly as it did before the flag existed — that is a tested contract, not
-a hope. The full spec is in
-[docs/RECOMMENDED-PROFILE.md](docs/RECOMMENDED-PROFILE.md).
 
 ### Container / system-wide install
 
@@ -145,6 +243,28 @@ Or by hand:
 ```bash
 cd ~/.hermes/plugins/zulip && git pull origin main && hermes gateway restart
 ```
+
+### What the recommended setup turns on
+
+The plugin reads dozens of knobs, but a fresh install needs none of them. Answering **yes** to
+*"Use the recommended setup?"* writes one line to `.env` — `ZULIP_PROFILE=recommended` — and
+asks nothing else. `.env` stays at three credentials plus that one line. That marker turns on a
+complete shared-room teammate: mention-gated streams, DMs for the bot's Zulip owner only, the
+activity trace, on-demand history, observation, per-session queueing, per-topic sessions and
+owner-only reaction triggers. Sticky engagement and actionable refs stay off. Any `ZULIP_*`
+value you set later still wins over it.
+
+To see what it decided — every value with its source, `env` / `profile` / `default` — or to
+change it, use the commands under
+[Inspecting and changing settings](#inspecting-and-changing-settings).
+
+The [Configuration Reference](#configuration-reference) below covers the six decisions that
+matter and where the rest of the surface lives.
+
+**Unset `ZULIP_PROFILE` and none of this applies.** An install without the marker
+behaves exactly as it did before the flag existed — that is a tested contract, not
+a hope. The full spec is in
+[docs/RECOMMENDED-PROFILE.md](docs/RECOMMENDED-PROFILE.md).
 
 ### Inspecting and changing settings
 
@@ -185,7 +305,7 @@ ZULIP_PROFILE=recommended
 
 DM the bot, or @-mention it in a stream it is subscribed to.
 
-## Verification
+### Verification from the logs
 
 Send one message and confirm the bot answers:
 
@@ -256,7 +376,7 @@ summary; this page stays the install-and-configure guide.
 
 ## Configuration
 
-Credentials are set in [Quick Start](#quick-start). This section covers how the bot decides
+Credentials are set in [Set it up](#set-it-up). This section covers how the bot decides
 **when** to answer; the full surface is in [`.env.example`](.env.example) and
 [the Configuration Reference](#configuration-reference).
 
@@ -503,7 +623,14 @@ stay true.
 
 ## Related
 
-- [openclaw-zulip-bridge](https://github.com/niyazmft/openclaw-zulip-bridge) — the OpenClaw (TypeScript) sibling adapter in the same Zulip agent family
+**Part of a single Zulip adapter family for open-source AI agents.** This repo is the
+**Hermes (Nous Research)** adapter (Python); its sibling,
+[`openclaw-zulip-bridge`](https://github.com/niyazmft/openclaw-zulip-bridge), does the same
+thing for the **OpenClaw** agent (TypeScript). Same thesis, two runtimes: bring a self-hosted
+AI agent into threaded, topic-first Zulip chat as a full teammate — sovereign, no chat-vendor
+lock-in. The pattern Slack and Block's Buzz are racing to productize, delivered **open source**
+and **self-hosted**.
+
 - [Hermes plugin docs](https://hermes-agent.nousresearch.com/docs/developer-guide/adding-platform-adapters)
 - [Zulip API documentation](https://zulip.com/api/)
 
