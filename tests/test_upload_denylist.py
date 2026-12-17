@@ -365,3 +365,36 @@ class TestRefusalIsAudited:
         with patch("zulip.audit_logger.AuditLogger") as logger_cls:
             await upload_file_to_zulip(_client(), str(target), str(tmp_path))
         logger_cls.assert_not_called()
+
+
+class TestUploadFilename:
+    @pytest.mark.asyncio
+    async def test_upload_stream_exposes_a_string_filename(self, tmp_path):
+        """Regression: the stream handed to ``client.upload_file`` must carry a
+        *string* ``.name``.
+
+        ``upload_file_to_zulip`` opens the validated file with ``os.fdopen(fd)``;
+        on that object ``.name`` is the integer file descriptor.  requests puts
+        it into the multipart filename header and urllib3's
+        ``format_multipart_header_param`` then calls ``.translate`` on it,
+        raising ``AttributeError: 'int' object has no attribute 'translate'`` —
+        so every attachment upload failed.  Asserted on what the client
+        actually receives, since that is the layer that broke.
+        """
+        target = tmp_path / "notes.md"
+        target.write_text("hello")
+        client = _client()
+        seen = {}
+
+        def _upload_file(stream):
+            seen["name"] = stream.name
+            seen["content"] = stream.read()
+            return {"result": "success", "uri": "/user_uploads/1/notes.md"}
+
+        client.upload_file.side_effect = _upload_file
+
+        await upload_file_to_zulip(client, str(target), str(tmp_path))
+
+        assert seen["name"] == "notes.md"
+        assert isinstance(seen["name"], str)
+        assert seen["content"] == b"hello"
