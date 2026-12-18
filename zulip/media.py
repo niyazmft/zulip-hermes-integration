@@ -96,6 +96,32 @@ _DENY_NAME_PATTERNS = (
 _DENY_DIR_PARTS = frozenset({"credentials", "sessions", "transcripts"})
 
 
+class _NamedReader:
+    """File-like proxy exposing a str ``name`` for multipart uploads.
+
+    An ``os.fdopen(fd)`` stream's ``.name`` is the integer fd, which requests
+    puts into the multipart filename header and urllib3 then crashes on
+    (``'int' object has no attribute 'translate'``). Wrapping keeps the
+    O_NOFOLLOW-validated descriptor while giving the upload its real filename.
+    """
+
+    def __init__(self, stream: Any, name: str):
+        self._stream = stream
+        self.name = name
+
+    def read(self, *args: Any, **kwargs: Any) -> Any:
+        return self._stream.read(*args, **kwargs)
+
+    def seek(self, *args: Any, **kwargs: Any) -> Any:
+        return self._stream.seek(*args, **kwargs)
+
+    def tell(self) -> int:
+        return self._stream.tell()
+
+    def fileno(self) -> int:
+        return self._stream.fileno()
+
+
 class SensitiveUploadRefused(ValueError):
     """An upload named a credential, config or state file (Issue #138).
 
@@ -844,7 +870,7 @@ async def upload_file_to_zulip(
                     )
                     raise exc
                 f.seek(0)
-            result = await asyncio.to_thread(client.upload_file, f)
+            result = await asyncio.to_thread(client.upload_file, _NamedReader(f, resolved.name))
     finally:
         if fd != -1:
             os.close(fd)
